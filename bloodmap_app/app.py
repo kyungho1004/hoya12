@@ -1727,8 +1727,17 @@ def _aggregate_all_aes(meds, db):
             if s not in seen:
                 uniq.append(s)
                 seen.add(s)
-        if uniq:
-            result[k] = uniq
+        if isinstance(rec, dict):
+            detail = rec.get("ae_detail") or {}
+            if isinstance(detail, dict):
+                for field, label in (("serious", "중증 독성"), ("call", "연락 필요")):
+                    values = detail.get(field) or []
+                    if isinstance(values, str): values = [values]
+                    uniq.extend(f"{label}: {v}" for v in values)
+            checks = rec.get("monitor") or []
+            if isinstance(checks, str): checks = [checks]
+            uniq.extend(f"모니터링: {v}" for v in checks if not any(t in str(v).lower() for t in ("bnp", "nt probnp", "nt pro bnp")))
+        result[k] = uniq or ["부작용 정보 미등록 — 안전하다는 의미가 아닙니다."]
     return result
 # CHEMO
 with t_chemo:
@@ -1748,23 +1757,23 @@ with t_chemo:
         s = " ".join([str(rec.get(k, "")) for k in keys])
         return (disease_name.lower() in s.lower()) if s else False
 
-    if (not recommended) and DRUG_DB and disease:
-        for k, rec in DRUG_DB.items():
-            try:
-                if _indicates(rec, disease):
-                    recommended.append(k)
-            except Exception:
-                pass
-
+    # [PATCH] Only explicit diagnosis mappings drive the default drug list.
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
 
+    _dx_context_key = wkey("chemo_dx_context")
+    if st.session_state.get(_dx_context_key) != (group, disease):
+        st.session_state.pop(wkey("chemo_show_all"), None)
+        st.session_state[_dx_context_key] = (group, disease)
     show_all = st.toggle("전체 보기(추천 외 약물 포함)", value=False, key=wkey("chemo_show_all"))
-    if show_all or not recommended:
+    if show_all:
         pool_keys = sorted(label_map.keys())
-        st.caption("현재: 전체 약물 목록에서 선택")
+        st.caption("현재: 전체 약물 목록에서 선택 (진단별 관련 약제 목록이 아님)")
     else:
         pool_keys = recommended
-        st.caption("현재: 진단 기반 추천 목록에서 선택")
+        if not pool_keys:
+            st.warning("현재 암종에 연결된 약제 정보가 없습니다. 치료제가 없다는 뜻은 아닙니다.")
+        else:
+            st.caption("현재: 진단 기반 관련 약제 목록에서 선택")
 
     # 4) DB 누락 경고 + 임시 등록
     missing = [k for k in pool_keys if k not in DRUG_DB]
@@ -1779,15 +1788,21 @@ with t_chemo:
     pool_labels = [label_map.get(k, str(k)) for k in pool_keys]
     unique_pairs = sorted(set(zip(pool_labels, pool_keys)), key=lambda x: x[0].lower())
     pool_labels_sorted = [p[0] for p in unique_pairs]
-    picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=pool_labels_sorted, key=wkey("drug_pick"))
+    # [PATCH] Reset stale selections before widget creation when diagnosis/mode changes.
+    _drug_widget_key = wkey("drug_pick")
+    _drug_context_key = wkey("drug_pick_context")
+    _drug_context = (group, disease, bool(show_all), tuple(pool_labels_sorted))
+    if st.session_state.get(_drug_context_key) != _drug_context:
+        st.session_state.pop(_drug_widget_key, None)
+        st.session_state[_drug_context_key] = _drug_context
+    # Full catalogue is opt-in; never preselect every drug in the database.
+    _drug_defaults = [] if show_all else pool_labels_sorted
+    picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}
-    picked_keys = [label_to_key.get(lbl) for lbl in picked_labels if lbl in label_to_key]
+    picked_keys = [label_to_key[lbl] for lbl in picked_labels if lbl in label_to_key]
     st.session_state["chemo_keys"] = picked_keys
-    # 자동 복구: 사용자가 전부 해제해도 빈 화면 방지
     if not picked_keys:
-        st.caption("선택된 항암제가 없어 기본값으로 복구했어요.")
-        picked_keys = [label_to_key.get(lbl) for lbl in pool_labels_sorted]
-        st.session_state["chemo_keys"] = picked_keys
+        st.caption("선택된 항암제가 없습니다.")
 
     if picked_keys:
         # 선택한 약물 DB 비어있으면 경고
@@ -1813,10 +1828,10 @@ with t_chemo:
         st.markdown("### 항암제 부작용(전체)")
         # === [PATCH 2025-10-22 KST] Use shared renderer if available ===
         try:
-            from ui_results_final import render_adverse_effects as _render_aes_shared
+            from ui_results import render_adverse_effects as _render_aes_shared
         except Exception:
             try:
-                from ui_results import render_adverse_effects as _render_aes_shared
+                from ui_results_final import render_adverse_effects as _render_aes_shared
             except Exception:
                 _render_aes_shared = None
         if _render_aes_shared is not None:
@@ -1872,7 +1887,7 @@ with t_chemo:
 
         # === [/PATCH] ===
 
-        if ae_map:
+        if not _used_shared_renderer and ae_map:
             # --- Ara-C 제형 선택(IV/SC/HDAC) ---
             try:
                 from ae_resolve import resolve_key, get_ae, get_checks
@@ -1901,8 +1916,7 @@ with t_chemo:
                                 return "Cytarabine"
                             return s0 or s
                 # --- /guard ---
-                if resolve_key(k) in ("Cytarabine", "Ara-C"):
-                    continue
+                # Fallback must also show base Ara-C toxicity.
                 st.write(f"- **{label_map.get(k, str(k))}**")
                 if isinstance(arr, (list, tuple)):
                     for ln in arr:
@@ -1911,7 +1925,7 @@ with t_chemo:
                     st.write(f"  - {arr}")
                 else:
                     st.write("  - (부작용 정보 없음)")
-        else:
+        elif not _used_shared_renderer:
             st.write("- (DB에 상세 부작용 없음)")
 
 _block_spurious_home()
