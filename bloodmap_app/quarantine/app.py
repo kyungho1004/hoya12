@@ -847,6 +847,78 @@ if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
 t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
 
+# [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
+with t_home:
+    st.subheader("환자 상태 선택")
+    st.caption("해당되는 상태를 모두 선택하세요. 해당 사항이 없거나 잘 모르겠으면 선택하지 않아도 됩니다.")
+    _contexts = st.multiselect("현재 환자 상태", ["항암치료 중 또는 면역력이 떨어진 상태", "출혈 위험이 있는 상태", "신장질환이 있는 상태"], key=wkey("public_risk_context"))
+    _public_weights = dict(DEFAULT_WEIGHTS)
+    for _context, _preset in (("항암치료 중 또는 면역력이 떨어진 상태", "발열·감염 민감"), ("출혈 위험이 있는 상태", "출혈 위험 민감")):
+        if _context in _contexts:
+            for _factor, _weight in PRESETS[_preset].items():
+                _public_weights[_factor] = max(_public_weights[_factor], _weight)
+    if "신장질환이 있는 상태" in _contexts:
+        st.caption("신장질환 전용 위험도 기준은 아직 제공되지 않습니다. 기존 응급 기준은 유지됩니다.")
+    st.caption("선택한 상태는 기존 위험도 평가에 반영됩니다. 응급 위험 신호 기준은 변경되지 않습니다.")
+    set_weights(_public_weights)
+    try:
+        _expert_secret = st.secrets.get("EMERGENCY_EXPERT_PASS", "")
+    except Exception:
+        _expert_secret = ""
+    show_prof = False
+    if isinstance(_expert_secret, str) and _expert_secret:
+        with st.expander("전문가 전용 설정"):
+            _expert_input = st.text_input("전문가 비밀번호", type="password", key=wkey("emergency_expert_password"))
+            import hmac as _expert_hmac
+            show_prof = _expert_hmac.compare_digest(_expert_input.encode(), _expert_secret.encode())
+    if show_prof:
+        st.subheader("응급도 가중치 (편집 + 프리셋)")
+        colp = st.columns(3)
+        with colp[0]:
+            preset_name = st.selectbox("프리셋 선택", list(PRESETS.keys()), key=wkey("preset_sel"))
+        with colp[1]:
+            if st.button("프리셋 적용", key=wkey("preset_apply")):
+                set_weights(PRESETS[preset_name])
+                for _k in DEFAULT_WEIGHTS:
+                    st.session_state.pop(wkey(f"w_{_k}"), None)
+                st.success(f"'{preset_name}' 가중치를 적용했습니다.")
+        with colp[2]:
+            if st.button("기본값으로 초기화", key=wkey("preset_reset")):
+                set_weights(DEFAULT_WEIGHTS)
+                for _k in DEFAULT_WEIGHTS:
+                    st.session_state.pop(wkey(f"w_{_k}"), None)
+                st.info("가중치를 기본값으로 되돌렸습니다.")
+        W = get_weights()
+        grid = [
+            ("ANC<500", "w_anc_lt500"),
+            ("ANC 500~999", "w_anc_500_999"),
+            ("발열 38.0~38.4", "w_temp_38_0_38_4"),
+            ("고열 ≥38.5", "w_temp_ge_38_5"),
+            ("혈소판 <20k", "w_plt_lt20k"),
+            ("중증빈혈 Hb<7", "w_hb_lt7"),
+            ("CRP ≥10", "w_crp_ge10"),
+            ("HR>130", "w_hr_gt130"),
+            ("혈뇨", "w_hematuria"),
+            ("흑색변", "w_melena"),
+            ("혈변", "w_hematochezia"),
+            ("흉통", "w_chest_pain"),
+            ("호흡곤란", "w_dyspnea"),
+            ("의식저하", "w_confusion"),
+            ("소변량 급감", "w_oliguria"),
+            ("지속 구토", "w_persistent_vomit"),
+            ("점상출혈", "w_petechiae"),
+            ("번개두통", "w_thunderclap"),
+            ("시야 이상", "w_visual_change"),
+        ]
+        cols = st.columns(3)
+        newW = dict(W)
+        for i, (label, keyid) in enumerate(grid):
+            with cols[i % 3]:
+                newW[keyid] = st.slider(label, 0.0, 3.0, float(W.get(keyid, 1.0)), 0.1, key=wkey(f"w_{keyid}"))
+        if newW != W:
+            set_weights(newW)
+            st.success("가중치 변경 사항 저장됨.")
+
 # HOME
 with t_home:
     # [Phase 1 UI] Plain-language labels; preserve all existing widget keys.
@@ -1101,52 +1173,6 @@ with t_home:
 
     st.markdown("---")
     
-show_prof = st.toggle("전문가용: 응급도 가중치 편집", value=False, key=wkey("prof_weights"))
-if show_prof:
-    st.subheader("응급도 가중치 (편집 + 프리셋)")
-    colp = st.columns(3)
-    with colp[0]:
-        preset_name = st.selectbox("프리셋 선택", list(PRESETS.keys()), key=wkey("preset_sel"))
-    with colp[1]:
-        if st.button("프리셋 적용", key=wkey("preset_apply")):
-            set_weights(PRESETS[preset_name])
-            st.success(f"'{preset_name}' 가중치를 적용했습니다.")
-    with colp[2]:
-        if st.button("기본값으로 초기화", key=wkey("preset_reset")):
-            set_weights(DEFAULT_WEIGHTS)
-            st.info("가중치를 기본값으로 되돌렸습니다.")
-    W = get_weights()
-    grid = [
-        ("ANC<500", "w_anc_lt500"),
-        ("ANC 500~999", "w_anc_500_999"),
-        ("발열 38.0~38.4", "w_temp_38_0_38_4"),
-        ("고열 ≥38.5", "w_temp_ge_38_5"),
-        ("혈소판 <20k", "w_plt_lt20k"),
-        ("중증빈혈 Hb<7", "w_hb_lt7"),
-        ("CRP ≥10", "w_crp_ge10"),
-        ("HR>130", "w_hr_gt130"),
-        ("혈뇨", "w_hematuria"),
-        ("흑색변", "w_melena"),
-        ("혈변", "w_hematochezia"),
-        ("흉통", "w_chest_pain"),
-        ("호흡곤란", "w_dyspnea"),
-        ("의식저하", "w_confusion"),
-        ("소변량 급감", "w_oliguria"),
-        ("지속 구토", "w_persistent_vomit"),
-        ("점상출혈", "w_petechiae"),
-        ("번개두통", "w_thunderclap"),
-        ("시야 이상", "w_visual_change"),
-    ]
-    cols = st.columns(3)
-    newW = dict(W)
-    for i, (label, keyid) in enumerate(grid):
-        with cols[i % 3]:
-            newW[keyid] = st.slider(label, 0.0, 3.0, float(W.get(keyid, 1.0)), 0.1, key=wkey(f"w_{keyid}"))
-    if newW != W:
-        set_weights(newW)
-        st.success("가중치 변경 사항 저장됨.")
-else:
-    st.caption("전문가용 토글을 켜면 응급도 가중치를 편집할 수 있습니다.")
 
 
 # LABS
@@ -1491,7 +1517,17 @@ with t_dx:
     groups = sorted(ONCO.keys()) if ONCO else ["혈액암", "고형암"]
     group = st.selectbox("암 그룹", options=groups, index=0, key=wkey("onco_group_sel"))
     diseases = sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]
-    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=lambda x: (f"{x} (" + (DX_KO.get(_dx_norm(x)) or DX_KO.get(x) or x) + ")") if not any("\uac00" <= ch <= "\ud7a3" for ch in str(x)) else str(x))
+    # [PATCH] Shared diagnosis label formatter; keep original option values.
+    def _format_dx_option(x):
+        formatter = getattr(_onco, "format_dx_label", None)
+        if callable(formatter):
+            return formatter(x)
+        text = str(x)
+        ko = DX_KO.get(_dx_norm(x)) or DX_KO.get(x)
+        if any("\uac00" <= ch <= "\ud7a3" for ch in text) or not ko or str(ko).strip().casefold() == text.strip().casefold():
+            return text
+        return f"{ko} ({text})"
+    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=_format_dx_option)
 
     # Legacy route pin disabled: st.tabs executes hidden tabs too.
     if False:
@@ -1558,8 +1594,12 @@ with t_dx:
     st.info(f"선택: {disp}")
 
     recs = auto_recs_by_dx(group, disease, DRUG_DB) or {}
+    st.caption("약제 정보 조회용 초안: 치료 권고·병용요법이 아니며 임상 검토 및 국내 허가 확인이 필요합니다. 약제 목록은 완전하지 않습니다.")
+    _dx_note = getattr(_onco, "DX_DRUG_INFO_NOTES", {}).get(disease)
+    if _dx_note:
+        st.info(_dx_note)
     if any(recs.values()):
-        st.markdown("**자동 추천 요약**")
+        st.markdown("**관련 약제 정보 (검토용)**")
         for cat, arr in recs.items():
             if not arr:
                 continue
@@ -1687,8 +1727,17 @@ def _aggregate_all_aes(meds, db):
             if s not in seen:
                 uniq.append(s)
                 seen.add(s)
-        if uniq:
-            result[k] = uniq
+        if isinstance(rec, dict):
+            detail = rec.get("ae_detail") or {}
+            if isinstance(detail, dict):
+                for field, label in (("serious", "중증 독성"), ("call", "연락 필요")):
+                    values = detail.get(field) or []
+                    if isinstance(values, str): values = [values]
+                    uniq.extend(f"{label}: {v}" for v in values)
+            checks = rec.get("monitor") or []
+            if isinstance(checks, str): checks = [checks]
+            uniq.extend(f"모니터링: {v}" for v in checks if not any(t in str(v).lower() for t in ("bnp", "nt probnp", "nt pro bnp")))
+        result[k] = uniq or ["부작용 정보 미등록 — 안전하다는 의미가 아닙니다."]
     return result
 # CHEMO
 with t_chemo:
@@ -1773,10 +1822,10 @@ with t_chemo:
         st.markdown("### 항암제 부작용(전체)")
         # === [PATCH 2025-10-22 KST] Use shared renderer if available ===
         try:
-            from ui_results_final import render_adverse_effects as _render_aes_shared
+            from ui_results import render_adverse_effects as _render_aes_shared
         except Exception:
             try:
-                from ui_results import render_adverse_effects as _render_aes_shared
+                from ui_results_final import render_adverse_effects as _render_aes_shared
             except Exception:
                 _render_aes_shared = None
         if _render_aes_shared is not None:
@@ -1832,7 +1881,7 @@ with t_chemo:
 
         # === [/PATCH] ===
 
-        if ae_map:
+        if not _used_shared_renderer and ae_map:
             # --- Ara-C 제형 선택(IV/SC/HDAC) ---
             try:
                 from ae_resolve import resolve_key, get_ae, get_checks
@@ -1861,8 +1910,7 @@ with t_chemo:
                                 return "Cytarabine"
                             return s0 or s
                 # --- /guard ---
-                if resolve_key(k) in ("Cytarabine", "Ara-C"):
-                    continue
+                # Fallback must also show base Ara-C toxicity.
                 st.write(f"- **{label_map.get(k, str(k))}**")
                 if isinstance(arr, (list, tuple)):
                     for ln in arr:
@@ -1871,7 +1919,7 @@ with t_chemo:
                     st.write(f"  - {arr}")
                 else:
                     st.write("  - (부작용 정보 없음)")
-        else:
+        elif not _used_shared_renderer:
             st.write("- (DB에 상세 부작용 없음)")
 
 _block_spurious_home()
