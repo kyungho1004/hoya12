@@ -847,8 +847,99 @@ if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
 t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
 
+# [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
+with t_home:
+    st.subheader("환자 상태 선택")
+    st.caption("해당되는 상태를 모두 선택하세요. 해당 사항이 없거나 잘 모르겠으면 선택하지 않아도 됩니다.")
+    _contexts = st.multiselect("현재 환자 상태", ["항암치료 중 또는 면역력이 떨어진 상태", "출혈 위험이 있는 상태", "신장질환이 있는 상태"], key=wkey("public_risk_context"))
+    _public_weights = dict(DEFAULT_WEIGHTS)
+    for _context, _preset in (("항암치료 중 또는 면역력이 떨어진 상태", "발열·감염 민감"), ("출혈 위험이 있는 상태", "출혈 위험 민감")):
+        if _context in _contexts:
+            for _factor, _weight in PRESETS[_preset].items():
+                _public_weights[_factor] = max(_public_weights[_factor], _weight)
+    if "신장질환이 있는 상태" in _contexts:
+        st.caption("신장질환 전용 위험도 기준은 아직 제공되지 않습니다. 기존 응급 기준은 유지됩니다.")
+    st.caption("선택한 상태는 기존 위험도 평가에 반영됩니다. 응급 위험 신호 기준은 변경되지 않습니다.")
+    set_weights(_public_weights)
+    try:
+        _expert_secret = st.secrets.get("EMERGENCY_EXPERT_PASS", "")
+    except Exception:
+        _expert_secret = ""
+    show_prof = False
+    if isinstance(_expert_secret, str) and _expert_secret:
+        with st.expander("전문가 전용 설정"):
+            _expert_input = st.text_input("전문가 비밀번호", type="password", key=wkey("emergency_expert_password"))
+            import hmac as _expert_hmac
+            show_prof = _expert_hmac.compare_digest(_expert_input.encode(), _expert_secret.encode())
+    if show_prof:
+        st.subheader("응급도 가중치 (편집 + 프리셋)")
+        colp = st.columns(3)
+        with colp[0]:
+            preset_name = st.selectbox("프리셋 선택", list(PRESETS.keys()), key=wkey("preset_sel"))
+        with colp[1]:
+            if st.button("프리셋 적용", key=wkey("preset_apply")):
+                set_weights(PRESETS[preset_name])
+                for _k in DEFAULT_WEIGHTS:
+                    st.session_state.pop(wkey(f"w_{_k}"), None)
+                st.success(f"'{preset_name}' 가중치를 적용했습니다.")
+        with colp[2]:
+            if st.button("기본값으로 초기화", key=wkey("preset_reset")):
+                set_weights(DEFAULT_WEIGHTS)
+                for _k in DEFAULT_WEIGHTS:
+                    st.session_state.pop(wkey(f"w_{_k}"), None)
+                st.info("가중치를 기본값으로 되돌렸습니다.")
+        W = get_weights()
+        grid = [
+            ("ANC<500", "w_anc_lt500"),
+            ("ANC 500~999", "w_anc_500_999"),
+            ("발열 38.0~38.4", "w_temp_38_0_38_4"),
+            ("고열 ≥38.5", "w_temp_ge_38_5"),
+            ("혈소판 <20k", "w_plt_lt20k"),
+            ("중증빈혈 Hb<7", "w_hb_lt7"),
+            ("CRP ≥10", "w_crp_ge10"),
+            ("HR>130", "w_hr_gt130"),
+            ("혈뇨", "w_hematuria"),
+            ("흑색변", "w_melena"),
+            ("혈변", "w_hematochezia"),
+            ("흉통", "w_chest_pain"),
+            ("호흡곤란", "w_dyspnea"),
+            ("의식저하", "w_confusion"),
+            ("소변량 급감", "w_oliguria"),
+            ("지속 구토", "w_persistent_vomit"),
+            ("점상출혈", "w_petechiae"),
+            ("번개두통", "w_thunderclap"),
+            ("시야 이상", "w_visual_change"),
+        ]
+        cols = st.columns(3)
+        newW = dict(W)
+        for i, (label, keyid) in enumerate(grid):
+            with cols[i % 3]:
+                newW[keyid] = st.slider(label, 0.0, 3.0, float(W.get(keyid, 1.0)), 0.1, key=wkey(f"w_{keyid}"))
+        if newW != W:
+            set_weights(newW)
+            st.success("가중치 변경 사항 저장됨.")
+
 # HOME
 with t_home:
+    # [Phase 1 UI] Plain-language labels; preserve all existing widget keys.
+    st.subheader("🚑 응급 증상 확인")
+    st.caption("현재 나타나는 증상을 모두 선택하세요. 검사 결과가 없어도 증상을 선택할 수 있습니다. 선택하지 않은 항목은 증상이 없다고 확인된 것이 아닙니다.")
+    st.caption("깨우기 어렵거나 심하게 숨이 차는 등 위급한 증상이 있으면 입력을 마칠 때까지 기다리지 말고 119에 연락하세요.")
+    st.markdown("**의식 · 호흡 · 가슴 · 머리**")
+    confusion = st.checkbox("깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", key=wkey("sym_confusion"))
+    dyspnea = st.checkbox("숨쉬기가 힘들어요 (호흡곤란)", key=wkey("sym_dyspnea"))
+    chest_pain = st.checkbox("가슴이 아파요 (흉통)", key=wkey("sym_chest"))
+    thunderclap = st.checkbox("갑자기 번개처럼 극심한 두통이 생겼어요", key=wkey("sym_thunderclap"))
+    visual_change = st.checkbox("시야가 이상하거나 물체가 두 개로 보여요", key=wkey("sym_visual_change"))
+    st.markdown("**출혈 · 피부 변화**")
+    hematuria = st.checkbox("소변에 피가 섞여 나와요 (혈뇨)", key=wkey("sym_hematuria"))
+    melena = st.checkbox("변이 타르처럼 검고 끈적해요 (흑색변)", key=wkey("sym_melena"))
+    hematochezia = st.checkbox("변에 피가 섞여 나와요 (혈변)", key=wkey("sym_hematochezia"))
+    petechiae = st.checkbox("피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", key=wkey("sym_petechiae"))
+    st.markdown("**소변 · 구토**")
+    oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
+    persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
+
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -870,6 +961,50 @@ with t_home:
         st.info("현재 상태: " + level_tmp)
 
     st.markdown("---")
+
+    sym = dict(
+        hematuria=hematuria,
+        melena=melena,
+        hematochezia=hematochezia,
+        chest_pain=chest_pain,
+        dyspnea=dyspnea,
+        confusion=confusion,
+        oliguria=oliguria,
+        persistent_vomit=persistent_vomit,
+        petechiae=petechiae,
+        thunderclap=thunderclap,
+        visual_change=visual_change,
+    )
+
+    alerts = []
+    a = _try_float((labs or {}).get("ANC"))
+    p = _try_float((labs or {}).get("PLT"))
+    if thunderclap or (visual_change and (confusion or chest_pain or dyspnea)):
+        alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
+    if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
+        alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
+    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
+        alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
+    if oliguria and persistent_vomit:
+        alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
+    if chest_pain and dyspnea:
+        alerts.append("❤️ **흉통+호흡곤란** — 응급평가 권장")
+    if alerts:
+        for msg in alerts:
+            st.error(msg)
+    else:
+        st.caption("입력된 정보에서 추가 위험 조합이 감지되지 않았습니다. 응급상황을 배제할 수는 없습니다.")
+
+    level, reasons, contrib = emergency_level(
+        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
+    )
+    if level.startswith("🚨"):
+        st.error("응급도: " + level + " — " + " · ".join(reasons))
+    elif level.startswith("🟧"):
+        st.warning("응급도: " + level + " — " + " · ".join(reasons))
+    else:
+        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
+
 
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
@@ -1036,124 +1171,8 @@ with t_home:
     # ======= 홈: 피드백 끝 =======
 # ======= 홈: 피드백 끝 =======
 
-    st.subheader("응급도 체크(증상 기반)")
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    with c1:
-        hematuria = st.checkbox("혈뇨", key=wkey("sym_hematuria"))
-    with c2:
-        melena = st.checkbox("흑색변", key=wkey("sym_melena"))
-    with c3:
-        hematochezia = st.checkbox("혈변", key=wkey("sym_hematochezia"))
-    with c4:
-        chest_pain = st.checkbox("흉통", key=wkey("sym_chest"))
-    with c5:
-        dyspnea = st.checkbox("호흡곤란", key=wkey("sym_dyspnea"))
-    with c6:
-        confusion = st.checkbox("의식저하", key=wkey("sym_confusion"))
-    d1, d2, d3 = st.columns(3)
-    with d1:
-        oliguria = st.checkbox("소변량 급감", key=wkey("sym_oliguria"))
-    with d2:
-        persistent_vomit = st.checkbox("지속 구토(>6시간)", key=wkey("sym_pvomit"))
-    with d3:
-        petechiae = st.checkbox("점상출혈", key=wkey("sym_petechiae"))
-    e1, e2 = st.columns(2)
-    with e1:
-        thunderclap = st.checkbox("번개치는 듯한 두통(Thunderclap)", key=wkey("sym_thunderclap"))
-    with e2:
-        visual_change = st.checkbox("시야 이상/복시/암점", key=wkey("sym_visual_change"))
-
-    sym = dict(
-        hematuria=hematuria,
-        melena=melena,
-        hematochezia=hematochezia,
-        chest_pain=chest_pain,
-        dyspnea=dyspnea,
-        confusion=confusion,
-        oliguria=oliguria,
-        persistent_vomit=persistent_vomit,
-        petechiae=petechiae,
-        thunderclap=thunderclap,
-        visual_change=visual_change,
-    )
-
-    alerts = []
-    a = _try_float((labs or {}).get("ANC"))
-    p = _try_float((labs or {}).get("PLT"))
-    if thunderclap or (visual_change and (confusion or chest_pain or dyspnea)):
-        alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
-    if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
-        alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
-    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
-        alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
-    if oliguria and persistent_vomit:
-        alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
-    if chest_pain and dyspnea:
-        alerts.append("❤️ **흉통+호흡곤란** — 응급평가 권장")
-    if alerts:
-        for msg in alerts:
-            st.error(msg)
-    else:
-        st.info("위험 조합 경고 없음")
-
-    level, reasons, contrib = emergency_level(
-        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
-    )
-    if level.startswith("🚨"):
-        st.error("응급도: " + level + " — " + " · ".join(reasons))
-    elif level.startswith("🟧"):
-        st.warning("응급도: " + level + " — " + " · ".join(reasons))
-    else:
-        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
-
     st.markdown("---")
     
-show_prof = st.toggle("전문가용: 응급도 가중치 편집", value=False, key=wkey("prof_weights"))
-if show_prof:
-    st.subheader("응급도 가중치 (편집 + 프리셋)")
-    colp = st.columns(3)
-    with colp[0]:
-        preset_name = st.selectbox("프리셋 선택", list(PRESETS.keys()), key=wkey("preset_sel"))
-    with colp[1]:
-        if st.button("프리셋 적용", key=wkey("preset_apply")):
-            set_weights(PRESETS[preset_name])
-            st.success(f"'{preset_name}' 가중치를 적용했습니다.")
-    with colp[2]:
-        if st.button("기본값으로 초기화", key=wkey("preset_reset")):
-            set_weights(DEFAULT_WEIGHTS)
-            st.info("가중치를 기본값으로 되돌렸습니다.")
-    W = get_weights()
-    grid = [
-        ("ANC<500", "w_anc_lt500"),
-        ("ANC 500~999", "w_anc_500_999"),
-        ("발열 38.0~38.4", "w_temp_38_0_38_4"),
-        ("고열 ≥38.5", "w_temp_ge_38_5"),
-        ("혈소판 <20k", "w_plt_lt20k"),
-        ("중증빈혈 Hb<7", "w_hb_lt7"),
-        ("CRP ≥10", "w_crp_ge10"),
-        ("HR>130", "w_hr_gt130"),
-        ("혈뇨", "w_hematuria"),
-        ("흑색변", "w_melena"),
-        ("혈변", "w_hematochezia"),
-        ("흉통", "w_chest_pain"),
-        ("호흡곤란", "w_dyspnea"),
-        ("의식저하", "w_confusion"),
-        ("소변량 급감", "w_oliguria"),
-        ("지속 구토", "w_persistent_vomit"),
-        ("점상출혈", "w_petechiae"),
-        ("번개두통", "w_thunderclap"),
-        ("시야 이상", "w_visual_change"),
-    ]
-    cols = st.columns(3)
-    newW = dict(W)
-    for i, (label, keyid) in enumerate(grid):
-        with cols[i % 3]:
-            newW[keyid] = st.slider(label, 0.0, 3.0, float(W.get(keyid, 1.0)), 0.1, key=wkey(f"w_{keyid}"))
-    if newW != W:
-        set_weights(newW)
-        st.success("가중치 변경 사항 저장됨.")
-else:
-    st.caption("전문가용 토글을 켜면 응급도 가중치를 편집할 수 있습니다.")
 
 
 # LABS
