@@ -849,6 +849,25 @@ t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(ta
 
 # HOME
 with t_home:
+    # [Phase 1 UI] Plain-language labels; preserve all existing widget keys.
+    st.subheader("🚑 응급 증상 확인")
+    st.caption("현재 나타나는 증상을 모두 선택하세요. 검사 결과가 없어도 증상을 선택할 수 있습니다. 선택하지 않은 항목은 증상이 없다고 확인된 것이 아닙니다.")
+    st.caption("깨우기 어렵거나 심하게 숨이 차는 등 위급한 증상이 있으면 입력을 마칠 때까지 기다리지 말고 119에 연락하세요.")
+    st.markdown("**의식 · 호흡 · 가슴 · 머리**")
+    confusion = st.checkbox("깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", key=wkey("sym_confusion"))
+    dyspnea = st.checkbox("숨쉬기가 힘들어요 (호흡곤란)", key=wkey("sym_dyspnea"))
+    chest_pain = st.checkbox("가슴이 아파요 (흉통)", key=wkey("sym_chest"))
+    thunderclap = st.checkbox("갑자기 번개처럼 극심한 두통이 생겼어요", key=wkey("sym_thunderclap"))
+    visual_change = st.checkbox("시야가 이상하거나 물체가 두 개로 보여요", key=wkey("sym_visual_change"))
+    st.markdown("**출혈 · 피부 변화**")
+    hematuria = st.checkbox("소변에 피가 섞여 나와요 (혈뇨)", key=wkey("sym_hematuria"))
+    melena = st.checkbox("변이 타르처럼 검고 끈적해요 (흑색변)", key=wkey("sym_melena"))
+    hematochezia = st.checkbox("변에 피가 섞여 나와요 (혈변)", key=wkey("sym_hematochezia"))
+    petechiae = st.checkbox("피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", key=wkey("sym_petechiae"))
+    st.markdown("**소변 · 구토**")
+    oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
+    persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
+
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -870,6 +889,50 @@ with t_home:
         st.info("현재 상태: " + level_tmp)
 
     st.markdown("---")
+
+    sym = dict(
+        hematuria=hematuria,
+        melena=melena,
+        hematochezia=hematochezia,
+        chest_pain=chest_pain,
+        dyspnea=dyspnea,
+        confusion=confusion,
+        oliguria=oliguria,
+        persistent_vomit=persistent_vomit,
+        petechiae=petechiae,
+        thunderclap=thunderclap,
+        visual_change=visual_change,
+    )
+
+    alerts = []
+    a = _try_float((labs or {}).get("ANC"))
+    p = _try_float((labs or {}).get("PLT"))
+    if thunderclap or (visual_change and (confusion or chest_pain or dyspnea)):
+        alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
+    if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
+        alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
+    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
+        alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
+    if oliguria and persistent_vomit:
+        alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
+    if chest_pain and dyspnea:
+        alerts.append("❤️ **흉통+호흡곤란** — 응급평가 권장")
+    if alerts:
+        for msg in alerts:
+            st.error(msg)
+    else:
+        st.caption("입력된 정보에서 추가 위험 조합이 감지되지 않았습니다. 응급상황을 배제할 수는 없습니다.")
+
+    level, reasons, contrib = emergency_level(
+        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
+    )
+    if level.startswith("🚨"):
+        st.error("응급도: " + level + " — " + " · ".join(reasons))
+    elif level.startswith("🟧"):
+        st.warning("응급도: " + level + " — " + " · ".join(reasons))
+    else:
+        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
+
 
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
@@ -1035,76 +1098,6 @@ with t_home:
 
     # ======= 홈: 피드백 끝 =======
 # ======= 홈: 피드백 끝 =======
-
-    st.subheader("응급도 체크(증상 기반)")
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    with c1:
-        hematuria = st.checkbox("혈뇨", key=wkey("sym_hematuria"))
-    with c2:
-        melena = st.checkbox("흑색변", key=wkey("sym_melena"))
-    with c3:
-        hematochezia = st.checkbox("혈변", key=wkey("sym_hematochezia"))
-    with c4:
-        chest_pain = st.checkbox("흉통", key=wkey("sym_chest"))
-    with c5:
-        dyspnea = st.checkbox("호흡곤란", key=wkey("sym_dyspnea"))
-    with c6:
-        confusion = st.checkbox("의식저하", key=wkey("sym_confusion"))
-    d1, d2, d3 = st.columns(3)
-    with d1:
-        oliguria = st.checkbox("소변량 급감", key=wkey("sym_oliguria"))
-    with d2:
-        persistent_vomit = st.checkbox("지속 구토(>6시간)", key=wkey("sym_pvomit"))
-    with d3:
-        petechiae = st.checkbox("점상출혈", key=wkey("sym_petechiae"))
-    e1, e2 = st.columns(2)
-    with e1:
-        thunderclap = st.checkbox("번개치는 듯한 두통(Thunderclap)", key=wkey("sym_thunderclap"))
-    with e2:
-        visual_change = st.checkbox("시야 이상/복시/암점", key=wkey("sym_visual_change"))
-
-    sym = dict(
-        hematuria=hematuria,
-        melena=melena,
-        hematochezia=hematochezia,
-        chest_pain=chest_pain,
-        dyspnea=dyspnea,
-        confusion=confusion,
-        oliguria=oliguria,
-        persistent_vomit=persistent_vomit,
-        petechiae=petechiae,
-        thunderclap=thunderclap,
-        visual_change=visual_change,
-    )
-
-    alerts = []
-    a = _try_float((labs or {}).get("ANC"))
-    p = _try_float((labs or {}).get("PLT"))
-    if thunderclap or (visual_change and (confusion or chest_pain or dyspnea)):
-        alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
-    if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
-        alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
-    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
-        alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
-    if oliguria and persistent_vomit:
-        alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
-    if chest_pain and dyspnea:
-        alerts.append("❤️ **흉통+호흡곤란** — 응급평가 권장")
-    if alerts:
-        for msg in alerts:
-            st.error(msg)
-    else:
-        st.info("위험 조합 경고 없음")
-
-    level, reasons, contrib = emergency_level(
-        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
-    )
-    if level.startswith("🚨"):
-        st.error("응급도: " + level + " — " + " · ".join(reasons))
-    elif level.startswith("🟧"):
-        st.warning("응급도: " + level + " — " + " · ".join(reasons))
-    else:
-        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
 
     st.markdown("---")
     
