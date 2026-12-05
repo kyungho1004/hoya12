@@ -555,7 +555,9 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
 
     risk = sum(item["score"] for item in contrib)
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
-    return level, reasons, contrib
+    # [Phase 1] Independent safety overlay; preserve original scores.
+    from emergency_engine import overlay
+    return overlay(level, reasons, contrib, labs, temp_c, symptoms)
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -848,14 +850,22 @@ t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(ta
 # HOME
 with t_home:
     st.subheader("응급도 요약")
-    labs = st.session_state.get("labs_dict", {})
+    # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
+    labs = {name: st.session_state.get(wkey(name)) for name in
+            ("WBC", "Ca", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN")}
+    _home_sym = {name: st.session_state.get(wkey("sym_" + widget), False)
+                 for name, widget in (("hematuria", "hematuria"), ("melena", "melena"),
+                 ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
+                 ("dyspnea", "dyspnea"), ("confusion", "confusion"), ("oliguria", "oliguria"),
+                 ("persistent_vomit", "pvomit"), ("petechiae", "petechiae"),
+                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"))}
     level_tmp, reasons_tmp, contrib_tmp = emergency_level(
-        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), {}
+        labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
     if level_tmp.startswith("🚨"):
-        st.error("현재 상태: " + level_tmp)
+        st.error("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
     elif level_tmp.startswith("🟧"):
-        st.warning("현재 상태: " + level_tmp)
+        st.warning("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
     else:
         st.info("현재 상태: " + level_tmp)
 
