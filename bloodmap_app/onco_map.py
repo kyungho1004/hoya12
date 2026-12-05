@@ -297,3 +297,157 @@ def build_onco_map():
         pass
     return M
 
+
+
+# === PATCH: diagnosis catalog expansion; no unreviewed drug recommendations ===
+_DX_CATALOG_ADDITIONS = {'고형암': {'NSCLC': '비소세포폐암',
+         'NSCLC(MET)': '비소세포폐암(MET)',
+         'NSCLC(EGFR)': '비소세포폐암(EGFR)',
+         'NSCLC(ALK)': '비소세포폐암(ALK)',
+         'NSCLC(ROS1)': '비소세포폐암(ROS1)',
+         'NSCLC(RET)': '비소세포폐암(RET)',
+         'NSCLC(BRAF)': '비소세포폐암(BRAF)',
+         'NSCLC(KRAS)': '비소세포폐암(KRAS)',
+         'NSCLC(HER2)': '비소세포폐암(HER2)',
+         'NSCLC(NTRK)': '비소세포폐암(NTRK)',
+         'SCLC': '소세포폐암'},
+ '소아 고형암·뇌종양': {'Neuroblastoma': '신경모세포종',
+                'Wilms tumor': '윌름스종양',
+                'Retinoblastoma': '망막모세포종',
+                'Hepatoblastoma': '간모세포종',
+                'Medulloblastoma': '수모세포종',
+                'Ependymoma': '뇌실막종',
+                'ATRT': '비정형 기형종/횡문근양 종양',
+                'Pilocytic astrocytoma': '모양세포성 성상세포종',
+                'Diffuse midline glioma': '미만성 정중선 교종',
+                'Pediatric high-grade glioma': '소아 고등급 교종'}}
+
+for _dx_group in _DX_CATALOG_ADDITIONS.values():
+    for _dx_code, _dx_label in _dx_group.items():
+        DX_KO.setdefault(_dx_code, _dx_label)
+
+_build_onco_map_before_catalog_patch = build_onco_map
+
+def build_onco_map():
+    result = _build_onco_map_before_catalog_patch()
+    for group, diagnoses in _DX_CATALOG_ADDITIONS.items():
+        target = result.setdefault(group, {})
+        for dx in diagnoses:
+            target.setdefault(dx, {"chemo": [], "targeted": [], "abx": []})
+    return result
+
+
+# === PATCH: additional diagnosis labels only; no treatment inference ===
+_SOLID_CATALOG_PATCH = {'고형암': {'NSCLC squamous': '폐 편평세포암',
+         'NSCLC large cell': '폐 대세포암',
+         'Pulmonary LCNEC': '폐 대세포 신경내분비암',
+         'Breast HR+/HER2-': '호르몬수용체 양성 HER2 음성 유방암',
+         'Breast HER2+': 'HER2 양성 유방암',
+         'TNBC': '삼중음성 유방암',
+         'Esophageal SCC': '식도 편평세포암',
+         'Esophageal adenocarcinoma': '식도 선암',
+         'GEJ adenocarcinoma': '위식도접합부 선암',
+         'Small bowel adenocarcinoma': '소장 선암',
+         'Anal SCC': '항문 편평세포암',
+         'Appendiceal adenocarcinoma': '충수 선암',
+         'Intrahepatic cholangiocarcinoma': '간내 담관암',
+         'Extrahepatic cholangiocarcinoma': '간외 담관암',
+         'Gallbladder carcinoma': '담낭암',
+         'Ampullary carcinoma': '팽대부암',
+         'Pancreatic acinar cell carcinoma': '췌장 선방세포암',
+         'Clear cell RCC': '투명세포 신세포암',
+         'Papillary RCC': '유두상 신세포암',
+         'Chromophobe RCC': '혐색소성 신세포암',
+         'Collecting duct carcinoma': '집합관암',
+         'UTUC': '상부요로 요로상피암',
+         'Prostate adenocarcinoma': '전립선 선암',
+         'Penile SCC': '음경 편평세포암',
+         'Testicular seminoma': '고환 정상피종',
+         'Testicular NSGCT': '고환 비정상피종성 생식세포종양',
+         'Endometrial carcinoma': '자궁내막암',
+         'Uterine carcinosarcoma': '자궁 암육종',
+         'Ovarian high-grade serous carcinoma': '난소 고등급 장액성 암',
+         'Ovarian low-grade serous carcinoma': '난소 저등급 장액성 암',
+         'Ovarian clear cell carcinoma': '난소 투명세포암',
+         'Ovarian endometrioid carcinoma': '난소 자궁내막양 암',
+         'Ovarian mucinous carcinoma': '난소 점액성 암',
+         'Fallopian tube carcinoma': '난관암',
+         'Primary peritoneal carcinoma': '원발성 복막암',
+         'Vulvar carcinoma': '외음부암',
+         'Vaginal carcinoma': '질암',
+         'Gestational choriocarcinoma': '임신성 융모암',
+         'Oral cavity SCC': '구강 편평세포암',
+         'Oropharyngeal SCC': '구인두 편평세포암',
+         'Hypopharyngeal SCC': '하인두 편평세포암',
+         'Laryngeal SCC': '후두 편평세포암',
+         'Nasopharyngeal carcinoma': '비인두암',
+         'Sinonasal carcinoma': '비강 및 부비동암',
+         'Salivary duct carcinoma': '타액선관암',
+         'Adenoid cystic carcinoma': '선양낭성암',
+         'Mucoepidermoid carcinoma': '점액표피양암',
+         'Papillary thyroid carcinoma': '갑상선 유두암',
+         'Follicular thyroid carcinoma': '갑상선 여포암',
+         'Anaplastic thyroid carcinoma': '갑상선 역형성암',
+         'Adrenocortical carcinoma': '부신피질암',
+         'Parathyroid carcinoma': '부갑상선암',
+         'Cutaneous melanoma': '피부 흑색종',
+         'Mucosal melanoma': '점막 흑색종',
+         'Uveal melanoma': '포도막 흑색종',
+         'Cutaneous SCC': '피부 편평세포암',
+         'BCC': '기저세포암',
+         'Merkel cell carcinoma': '메르켈세포암'},
+ '육종': {'Chondrosarcoma': '연골육종',
+        'Chordoma': '척삭종',
+        'Myxofibrosarcoma': '점액섬유육종',
+        'Alveolar soft part sarcoma': '폐포상 연부조직 육종',
+        'DSRCT': '결합조직형성 소원형세포종양',
+        'PEComa': '혈관주위 상피양세포종양',
+        'Endometrial stromal sarcoma': '자궁내막 기질육종',
+        'CIC-rearranged sarcoma': 'CIC 재배열 육종',
+        'BCOR-altered sarcoma': 'BCOR 이상 육종',
+        'Extraskeletal myxoid chondrosarcoma': '골외 점액성 연골육종',
+        'Dedifferentiated liposarcoma': '탈분화 지방육종',
+        'Myxoid liposarcoma': '점액성 지방육종',
+        'Pleomorphic liposarcoma': '다형성 지방육종',
+        'Embryonal rhabdomyosarcoma': '배아형 횡문근육종',
+        'Alveolar rhabdomyosarcoma': '포상형 횡문근육종'},
+ '희귀암': {'Thymoma': '흉선종',
+         'Thymic carcinoma': '흉선암',
+         'Pleural mesothelioma': '흉막 중피종',
+         'Peritoneal mesothelioma': '복막 중피종',
+         'CUP': '원발불명암',
+         'Pancreatic NET': '췌장 신경내분비종양',
+         'GI NET': '위장관 신경내분비종양',
+         'NEC': '저분화 신경내분비암',
+         'Pheochromocytoma': '갈색세포종',
+         'Paraganglioma': '부신경절종',
+         'NUT carcinoma': 'NUT 암종'},
+ '중추신경계 종양': {'Glioblastoma IDH-wildtype': '교모세포종 IDH 야생형',
+              'Astrocytoma IDH-mutant': '성상세포종 IDH 변이형',
+              'Oligodendroglioma IDH-mutant 1p/19q-codeleted': '희소돌기교종 IDH 변이 및 1p/19q 공동결실',
+              'Meningioma': '수막종',
+              'CNS germinoma': '중추신경계 배아종',
+              'CNS NGGCT': '중추신경계 비배아종성 생식세포종양',
+              'Choroid plexus carcinoma': '맥락총암',
+              'Pineoblastoma': '송과체모세포종'},
+ '소아 고형암·뇌종양': {'Malignant rhabdoid tumor': '악성 횡문근양 종양',
+                'Clear cell sarcoma of kidney': '신장 투명세포육종',
+                'Pediatric extracranial germ cell tumor': '소아 두개외 생식세포종양',
+                'ETMR': '다층 로제트 배아종양',
+                'Diffuse hemispheric glioma H3 G34-mutant': '미만성 반구 교종 H3 G34 변이형',
+                'Infant-type hemispheric glioma': '영아형 반구 교종',
+                'Pleuropulmonary blastoma': '흉막폐모세포종'}}
+
+for _catalog in _SOLID_CATALOG_PATCH.values():
+    for _code, _label in _catalog.items():
+        DX_KO.setdefault(_code, _label)
+
+_build_before_solid_catalog = build_onco_map
+
+def build_onco_map():
+    result = _build_before_solid_catalog()
+    for group, diagnoses in _SOLID_CATALOG_PATCH.items():
+        target = result.setdefault(group, {})
+        for dx in diagnoses:
+            target.setdefault(dx, {"chemo": [], "targeted": [], "abx": []})
+    return result
