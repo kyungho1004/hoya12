@@ -1594,8 +1594,12 @@ with t_dx:
     st.info(f"선택: {disp}")
 
     recs = auto_recs_by_dx(group, disease, DRUG_DB) or {}
+    st.caption("약제 정보 조회용 초안: 치료 권고·병용요법이 아니며 임상 검토 및 국내 허가 확인이 필요합니다. 약제 목록은 완전하지 않습니다.")
+    _dx_note = getattr(_onco, "DX_DRUG_INFO_NOTES", {}).get(disease)
+    if _dx_note:
+        st.info(_dx_note)
     if any(recs.values()):
-        st.markdown("**자동 추천 요약**")
+        st.markdown("**관련 약제 정보 (검토용)**")
         for cat, arr in recs.items():
             if not arr:
                 continue
