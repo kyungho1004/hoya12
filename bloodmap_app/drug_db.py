@@ -1281,3 +1281,37 @@ def ensure_onco_drug_db(db):
         if key in db and not db[key].get("monitor"):
             db[key]["monitor"] = list(checks)
     return db
+
+# === PATCH: bilingual labels and missing safety detail ===
+_previous_safety_ensure = ensure_onco_drug_db
+_BILINGUAL_ALIAS_FIX = {"Bleomycin":"블레오마이신", "Ibrutinib":"이브루티닙"}
+_SAFETY_DETAIL_GAPS = {
+ "Ibrutinib": ("설사, 피로", "출혈, 심방세동, 감염", "CBC, 혈압, 심장 증상", "멈추지 않는 출혈, 실신, 발열"),
+ "Abiraterone": ("부종, 혈압 상승", "저칼륨혈증, 간독성", "칼륨, 혈압, 간기능", "심계항진, 심한 근력저하, 황달"),
+ "Dabrafenib": ("발열, 발진", "중증 발열 반응, 탈수", "체온, 혈당, 피부", "발열, 의식 변화, 심한 어지럼"),
+ "Trametinib": ("발진, 설사", "심기능 저하, 안독성, 간질성 폐질환", "심기능, 시각 및 호흡기 증상", "호흡곤란, 시력 변화"),
+ "Letrozole": ("관절통, 안면홍조", "골밀도 감소, 골절", "골밀도, 지질", "갑작스러운 심한 뼈 통증"),
+ "Palbociclib": ("호중구감소, 피로", "중증 감염, 간질성 폐질환", "CBC, 체온, 호흡기 증상", "발열, 호흡곤란"),
+ "Mitomycin": ("골수억제, 오심", "용혈성요독증후군, 폐독성", "CBC, 신기능", "소변량 감소, 호흡곤란"),
+ "Enzalutamide": ("피로, 고혈압", "경련, 낙상", "혈압, 신경 증상", "경련, 의식 변화"),
+ "Mitotane": ("오심, 설사", "부신기능저하, 신경독성", "혈중농도, 부신기능", "심한 쇠약, 구토, 의식 변화"),
+ "Vismodegib": ("근경련, 탈모, 미각 변화", "배아태아 독성, 심한 근육 증상", "근육 증상, 영양, 임신 예방", "심한 근육통, 임신 의심"),
+ "Temozolomide": ("오심, 피로", "골수억제, 감염, 간독성", "CBC, 간기능", "발열, 출혈, 황달"),
+ "Procarbazine": ("오심, 피로", "골수억제, 신경독성, 상호작용", "CBC, 간기능, 상호작용", "발열, 출혈, 의식 변화"),
+ "Lomustine": ("오심, 피로", "지연성 골수억제, 폐독성", "CBC 장기 추적, 간·신기능, 폐 증상", "발열, 출혈, 호흡곤란"),
+}
+_EXTRA_MONITORS = {"ATRA":["CBC", "간기능", "분화증후군 증상"], "Arsenic Trioxide":["ECG/QT", "칼륨·마그네슘", "간기능", "분화증후군 증상"], "Brentuximab Vedotin":["CBC", "말초신경 증상"], "Lapatinib":["간기능", "심기능", "설사"], "Obinutuzumab":["CBC", "주입반응", "B형간염 평가"], "Panitumumab":["마그네슘·칼륨·칼슘", "피부"], "Polatuzumab Vedotin":["CBC", "말초신경 증상"], "Rituximab":["CBC", "주입반응", "B형간염 평가"], "Vandetanib":["ECG/QT", "전해질", "혈압", "갑상선기능"]}
+def ensure_onco_drug_db(db):
+    _previous_safety_ensure(db)
+    for key in ("Bleomycin", "Ibrutinib"):
+        if key in db:
+            db[key]["alias"] = _BILINGUAL_ALIAS_FIX[key]
+    for key, (common, serious, monitor, call) in _SAFETY_DETAIL_GAPS.items():
+        if key not in db: continue
+        rec = db[key]
+        if not rec.get("ae_detail"):
+            rec["ae_detail"] = {"common": [common], "serious": [serious], "call": [call]}
+        if not rec.get("monitor"): rec["monitor"] = monitor.split(", ")
+    for key, checks in _EXTRA_MONITORS.items():
+        if key in db and not db[key].get("monitor"): db[key]["monitor"] = checks[:]
+    return db

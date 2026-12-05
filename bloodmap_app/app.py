@@ -1736,7 +1736,8 @@ def _aggregate_all_aes(meds, db):
                     uniq.extend(f"{label}: {v}" for v in values)
             checks = rec.get("monitor") or []
             if isinstance(checks, str): checks = [checks]
-            uniq.extend(f"모니터링: {v}" for v in checks if not any(t in str(v).lower() for t in ("bnp", "nt probnp", "nt pro bnp")))
+            from ui_results import monitoring_label_ko, _filter_monitor_items
+            uniq.extend(f"모니터링: {monitoring_label_ko(v)}" for v in _filter_monitor_items(checks))
         result[k] = uniq or ["부작용 정보 미등록 — 안전하다는 의미가 아닙니다."]
     return result
 # CHEMO

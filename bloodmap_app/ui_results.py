@@ -28,31 +28,40 @@ def render_adverse_effects(st, drug_keys: List[str], db: Dict[str, Dict[str, Any
         return st.radio("Ara-C 제형 선택", opts, format_func=lambda k: label_map2.get(k, k), key="arac_form_pick")
 
     # 3) 렌더 루프
+    from drug_db import display_label
+    arac_rendered = False
     for k in drug_keys:
         if _is_arac_like(k):
+            if arac_rendered:
+                continue
+            arac_rendered = True
             pick = _arac_formulation_picker(st, db)
             if pick:
                 k = pick
 
         rec = db.get(k, {})
         alias = rec.get("alias", k)
-        st.write(f"- **{alias}**")
+        st.write(f"- **{display_label(k, db)}**")
 
         # 요약 AE
         ae = rec.get("ae", "")
         if ae and "부작용 정보 필요" not in ae:
-            st.caption(ae)
+            st.caption(" · ".join(map(str, ae)) if isinstance(ae, (list, tuple)) else str(ae))
         else:
             st.caption("요약 부작용 정보가 부족합니다.")
 
         # 모니터링 칩
         _render_monitoring_chips(st, rec)
+        checks = rec.get("monitor") or []
+        if isinstance(checks, str): checks = [checks]
+        for check in _filter_monitor_items(checks):
+            st.write(f"- 모니터링: {monitoring_label_ko(check)}")
 
         # 쉬운말 상세
         _render_ae_detail(st, rec)
 
         # Cardio-Guard
-        _render_cardio_guard(st, rec)
+        _render_cardio_guard(st, dict(rec, alias=f"{k} {alias}"))
 
         st.divider()
 
@@ -60,18 +69,19 @@ def render_adverse_effects(st, drug_keys: List[str], db: Dict[str, Dict[str, Any
 def _render_monitoring_chips(st, rec: Dict[str, Any]):
     chips = []
     ae = rec.get("ae","")
+    if not isinstance(ae, str): ae = " ".join(map(str, ae or []))
     if any(x in ae for x in ["골수억제","호중구","혈소판"]):
-        chips.append("🩸 CBC 주기 체크")
+        chips.append("🩸 일반혈액검사(CBC) 주기 확인")
     if any(x in ae for x in ["고혈압","단백뇨"]):
         chips.append("🩺 혈압/소변 단백 모니터")
     if any(x in ae for x in ["간효소","간독성","황달"]):
         chips.append("🧪 간기능(LFT) 추적")
     if any(x in ae for x in ["신독성","크레아티닌","혈뇨"]):
-        chips.append("🧪 신기능(Cr/eGFR) 추적")
+        chips.append("🧪 신장기능(크레아티닌/eGFR) 추적")
     if any(x in ae for x in ["설사","오심","구토"]):
         chips.append("💧 탈수 주의")
     if "QT" in ae or "QT " in ae:
-        chips.append("📈 ECG/QT 체크")
+        chips.append("📈 심전도(ECG) 및 QT 간격 확인")
 
     if chips:
         st.markdown(" ".join([f"<span class='chip'>{c}</span>" for c in chips]), unsafe_allow_html=True)
@@ -102,7 +112,7 @@ def _render_cardio_guard(st, rec: Dict[str, Any]):
         return any(k in s for k in kws)
     show_anthr = any_in(name, ["doxorubicin","daunorubicin","idarubicin"]) or "anthracycline" in moa
     show_her2  = any_in(name, ["trastuzumab","pertuzumab","t-dm1","deruxtecan"]) or "her2" in moa
-    show_qt    = any_in(name, ["vandetanib","selpercatinib","pralsetinib","osimertinib","lapatinib","entrectinib"]) or ("qt" in (rec.get("ae","").lower()))
+    show_qt    = any_in(name, ["vandetanib","selpercatinib","pralsetinib","osimertinib","lapatinib","entrectinib"]) or ("qt" in (str(rec.get("ae", "")).lower()))
     show_arac  = any_in(name, ["ara-c hdac","cytarabine hdac"])
 
     if not (show_anthr or show_her2 or show_qt or show_arac):
@@ -151,3 +161,11 @@ def _filter_monitor_items(items):
         out.append(s)
     return out
 
+
+
+# [PATCH] Patient-facing monitoring labels; raw clinical metadata unchanged.
+_MONITOR_LABELS_KO = {'Allergy': '알레르기 반응', 'BP': '혈압', 'BP(Nira)': '혈압(니라파립)', 'CBC': '일반혈액검사(CBC: 백혈구·혈색소·혈소판 등)', 'CBC 장기 추적': '일반혈액검사(CBC) 장기 추적', 'CBC(Anemia/Platelet)': '일반혈액검사(CBC: 빈혈·혈소판)', 'CBC(Platelet)': '일반혈액검사(CBC: 혈소판)', 'Cold-induced neuropathy': '찬 자극에 따른 신경 증상', 'Cortisol±ACTH': '부신 호르몬 검사(코르티솔, 필요 시 ACTH)', 'Diarrhea': '설사', 'ECG/QT': '심전도(ECG) 및 QT 간격', 'Echo/LVEF': '심장초음파 및 좌심실 박출률(LVEF)', 'Edema': '부종(몸이 붓는 증상)', 'Edema(Doce)': '부종(도세탁셀)', 'Electrolytes': '전해질 검사', 'Fatigue/Nausea': '피로 및 메스꺼움', 'Fever/Sepsis': '발열 및 중증 감염·패혈증 의심 증상', 'Gallstone': '담석 관련 증상', 'Glucose': '혈당 검사', 'Hypersensitivity': '과민반응(알레르기 증상)', 'ILD': '간질성 폐질환(ILD) 의심 증상', 'ILD(deruxte칸)': '간질성 폐질환(ILD) 의심 증상(데룩스테칸)', 'K': '칼륨 검사(K)', 'LFT': '간기능검사(LFT)', 'LVEF': '좌심실 박출률(LVEF: 심장 펌프 기능)', 'Lipids': '혈중 지질 검사', 'Lipids(Lorlatinib)': '혈중 지질 검사(로를라티닙)', 'Mg/K': '마그네슘·칼륨 검사', 'Mg/K/Ca': '마그네슘·칼륨·칼슘 검사', 'Mucositis': '점막염(입안이 헐거나 아픈 증상 등)', 'N/V': '메스꺼움 및 구토', 'Neuropathy': '신경병증(저림·감각 이상 등)', 'Ototoxicity': '청각 독성(이명·청력 저하 등)', 'Photosensitivity': '햇빛에 대한 피부 과민반응', 'Platelet(T-DM1)': '혈소판 검사(T-DM1)', 'Proteinuria(UPCR)': '소변 단백 검사(단백질/크레아티닌 비율, UPCR)', 'QT(ECG)': '심전도(ECG) QT 간격', 'Rash/Diarrhea': '피부 발진 및 설사', 'Rash/Nausea': '피부 발진 및 메스꺼움', 'Renal(eGFR)': '신장기능검사(추정 사구체여과율, eGFR)', 'Sleep/Mood': '수면 및 기분 변화', 'SpO2(if respiratory)': '호흡기 증상이 있을 때 산소포화도(SpO₂)', 'Stool/Fatty stool': '대변 상태 및 지방변', 'TFT': '갑상선기능검사(TFT)', 'Weight': '체중 측정', 'Wound healing/bleeding': '상처 회복 및 출혈', 'iRAE screening': '면역 관련 이상반응 확인(iRAE)', 'BNP/NT-proBNP': '심장 부담 관련 혈액검사(BNP/NT-proBNP)'}
+
+def monitoring_label_ko(value):
+    text = str(value).strip()
+    return _MONITOR_LABELS_KO.get(text, text)
