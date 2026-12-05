@@ -1517,7 +1517,17 @@ with t_dx:
     groups = sorted(ONCO.keys()) if ONCO else ["혈액암", "고형암"]
     group = st.selectbox("암 그룹", options=groups, index=0, key=wkey("onco_group_sel"))
     diseases = sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]
-    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=lambda x: (f"{x} (" + (DX_KO.get(_dx_norm(x)) or DX_KO.get(x) or x) + ")") if not any("\uac00" <= ch <= "\ud7a3" for ch in str(x)) else str(x))
+    # [PATCH] Shared diagnosis label formatter; keep original option values.
+    def _format_dx_option(x):
+        formatter = getattr(_onco, "format_dx_label", None)
+        if callable(formatter):
+            return formatter(x)
+        text = str(x)
+        ko = DX_KO.get(_dx_norm(x)) or DX_KO.get(x)
+        if any("\uac00" <= ch <= "\ud7a3" for ch in text) or not ko or str(ko).strip().casefold() == text.strip().casefold():
+            return text
+        return f"{ko} ({text})"
+    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=_format_dx_option)
 
     # Legacy route pin disabled: st.tabs executes hidden tabs too.
     if False:
