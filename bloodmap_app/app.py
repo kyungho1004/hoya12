@@ -3317,8 +3317,14 @@ def render_feedback_box(default_category: str = "일반 의견", page_hint: str 
 
 def render_feedback_admin() -> None:
     pwd = st.text_input("관리자 비밀번호", type="password", key="fb_admin_pwd")
-    admin_pw = st.secrets.get("ADMIN_PASS", "9047")
-    if admin_pw and pwd == admin_pw:
+    import hmac
+    try:
+        admin_pw = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        admin_pw = ""
+    if not isinstance(admin_pw, str) or not admin_pw.strip() or admin_pw == "9047":
+        admin_pw = ""
+    if admin_pw and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8")):
         if os.path.exists(_FEEDBACK_CSV):
             try:
                 df = pd.read_csv(_FEEDBACK_CSV)
@@ -3571,7 +3577,7 @@ def _beta_password_is_set() -> bool:
         import os
         if os.environ.get("BETA_PASSWORD"):
             return True
-        return bool(os.path.exists(_beta_pass_file()))
+        return False
     except Exception:
         return False
 
@@ -3580,24 +3586,18 @@ def _beta_password_ok() -> bool:
         import os, streamlit as st
         if not bool(st.session_state.get("_beta_enabled", False)):
             return False
-        # Once validated for session, reuse
-        if bool(st.session_state.get("_beta_pwd_ok", False)):
-            return True
         # Check env password first
         env_pw = os.environ.get("BETA_PASSWORD")
         if env_pw:
             want = _beta_hash(env_pw)
         else:
-            # read from file
-            try:
-                with open(_beta_pass_file(), "r", encoding="utf-8") as f:
-                    want = f.read().strip()
-            except Exception:
-                want = ""
+            want = ""
         typed = st.session_state.get("_beta_pwd_input") or ""
-        if want and _beta_hash(typed) == want:
+        import hmac
+        if want and hmac.compare_digest(_beta_hash(typed), want):
             st.session_state["_beta_pwd_ok"] = True
             return True
+        st.session_state["_beta_pwd_ok"] = False
         return False
     except Exception:
         return False
@@ -3617,21 +3617,7 @@ def _beta_password_sidebar():
                 else:
                     st.caption("❗ 비밀번호가 맞아야 베타 패널이 열립니다.")
             else:
-                st.caption("처음 사용 — 비밀번호를 설정해주세요.")
-                st.text_input("새 비밀번호", type="password", key="_beta_pwd_new1")
-                st.text_input("새 비밀번호 확인", type="password", key="_beta_pwd_new2")
-                if st.button("비밀번호 설정", use_container_width=True):
-                    p1 = st.session_state.get("_beta_pwd_new1") or ""
-                    p2 = st.session_state.get("_beta_pwd_new2") or ""
-                    if p1 and (p1 == p2):
-                        try:
-                            with open(_beta_pass_file(), "w", encoding="utf-8") as f:
-                                f.write(_beta_hash(p1))
-                            st.success("설정 완료! 이제 비밀번호로 열 수 있습니다.")
-                        except Exception as e:
-                            st.error("저장 실패: 파일 쓰기 권한을 확인해주세요.")
-                    else:
-                        st.error("두 비밀번호가 일치하지 않습니다.")
+                st.caption("서버 관리자가 BETA_PASSWORD를 설정해야 베타 패널을 열 수 있습니다.")
     except Exception:
         pass
 
