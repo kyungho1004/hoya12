@@ -2628,7 +2628,9 @@ def _build_hospital_summary(triage):
         "sym_visual_change",
     ]
     sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상"]
-    sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "해당 없음"
+    sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "선택된 증상 없음 (미확인 포함)"
+    if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
+        sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
     lab_parts = []
     for k in pick:
@@ -2641,7 +2643,7 @@ def _build_hospital_summary(triage):
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
-    risk_line = " · ".join(triage_reasons) or "입력 정보에 따른 제한적 평가"
+    risk_line = " · ".join(dict.fromkeys(triage_reasons)) or "입력 정보에 따른 제한적 평가"
     from special_tests import critical_inputs
     from emergency_engine import number, coagulation_screen
     critical = critical_inputs()
@@ -2653,11 +2655,15 @@ def _build_hospital_summary(triage):
     _, score = coagulation_screen(labs, critical)
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
     special_line = ", ".join(parts) or "—"
+    if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or st.session_state.get(wkey("sym_confusion")):
+        risk_line = "의식저하: 음식·음료를 입으로 주지 마세요. · " + risk_line
     renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
     _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
     vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
-    return f"활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    _age_label = f"{_age}세" if number(_age) is not None else "미확인"
+    _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
+    return f"나이:{_age_label} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2715,6 +2721,15 @@ with t_report:
         },
     )
 
+    from clinical_integration import severity_of
+    _critical_report = severity_of(level) == 3
+    _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
+    if _critical_report:
+        st.error("즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
+    if _unsafe_swallow:
+        st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
+    if is_peds:
+        diets = [d.replace("기름진/튀김/술 피하기", "기름진 음식/튀김 피하기").replace("딱딱/자극 음식·술 피하고", "딱딱하거나 자극적인 음식 피하고") for d in (diets or [])]
     col_report, col_side = st.columns([2, 1])
 
     # ---------- 오른쪽: 기록/그래프/내보내기 ----------
@@ -2904,7 +2919,14 @@ with t_report:
         with colp2:
             sec_meds = st.checkbox("항암제 요약/부작용/병용경고", True if use_dflt else False, key=wkey("sec_meds"))
             sec_labs = st.checkbox("피수치 입력 항목", True if use_dflt else False, key=wkey("sec_labs"))
-            sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
+            if _critical_report or _unsafe_swallow:
+                sec_diet = False
+                with st.expander("식이가이드 (응급 평가 후 참고)", expanded=False):
+                    st.caption("응급 대응이 우선입니다. 현재 보고서에는 일반 식이 안내를 포함하지 않습니다.")
+                    for _diet in diets or []:
+                        st.write("- " + _diet)
+            else:
+                sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))
 
         st.markdown("### 🏥 병원 전달용 요약 + QR")
@@ -2947,7 +2969,11 @@ with t_report:
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
         lines.append(f"- 판정: {level}")
-        for reason in reasons:
+        if _critical_report:
+            lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
+        if _unsafe_swallow:
+            lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
+        for reason in dict.fromkeys(reasons):
             lines.append(f"- {reason}")
         lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
         lines.append("")
