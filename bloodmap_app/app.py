@@ -2456,6 +2456,9 @@ def _annotate_special_notes(lines):
     pitfalls = "※ 해석은 임상 맥락·시간축(발현 경과)·신장/간기능 영향을 반드시 함께 보세요."
     out = []
     for ln in lines:
+        if ln.startswith(("검사값:", "입력 오류:")):
+            out.append(ln)
+            continue
         tagged = False
         for pat, note in notes_map.items():
             if re.search(pat, ln, flags=re.I):
@@ -2549,7 +2552,7 @@ with t_special:
         if not lines:
             with st.expander("ℹ️ 특수검사가 비어있나요? (열어서 확인)", expanded=False):
                 st.markdown("- 특수검사 항목을 켜고 검사값을 입력하세요. 진단 선택은 필수가 아닙니다.")
-                st.markdown("- 일부 정상값은 기존 해석 규칙상 별도 문구가 생성되지 않습니다.")
+                st.markdown("- 입력한 정량 검사값은 경고 기준 미만이어도 출력됩니다. 검사실 참고범위를 확인하세요.")
                 st.markdown("- 모듈 버전 불일치 시 위의 **리로드**로 갱신")
                 st.caption(f"컨텍스트: group={_group!r}, disease={_disease!r}, labs={'OK' if _labs is not None else 'None'}")
         # === /SPECIAL TESTS SAFE+ADAPTIVE CALL ===
@@ -2580,7 +2583,6 @@ with t_special:
 
 # ---------- QR helper ----------
 def _build_hospital_summary(triage):
-    key_id = st.session_state.get("key", "(미설정)")
     labs = st.session_state.get("labs_dict", {}) or {}
     temp = st.session_state.get(wkey("cur_temp")) or "—"
     hr = st.session_state.get(wkey("cur_hr")) or "—"
@@ -2613,7 +2615,7 @@ def _build_hospital_summary(triage):
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
     risk_line = " · ".join(triage_reasons) or "입력 정보에 따른 제한적 평가"
-    return f"[PIN]{key_id} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 응급도:{triage_level} — {risk_line}"
+    return f"T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2629,7 +2631,6 @@ def _qr_image_bytes(text: str) -> bytes:
 with t_report:
     st.subheader("보고서 (.md/.txt/.pdf) — 모든 항목 포함")
 
-    key_id = st.session_state.get("key", "(미설정)")
     labs = st.session_state.get("labs_dict", {}) or {}
     group = st.session_state.get("onco_group", "")
     disease = st.session_state.get("onco_disease", "")
@@ -2885,7 +2886,7 @@ with t_report:
 
         if sec_profile:
             lines.append("## 프로필/활력/모드")
-            lines.append(f"- 키(별명#PIN): {key_id}")
+            lines.append("- 환자 식별정보: 개인정보 보호를 위해 제외")
             lines.append(f"- 나이(년): {age_years}")
             lines.append(f"- 모드: {'소아' if is_peds else '성인'}")
             lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
