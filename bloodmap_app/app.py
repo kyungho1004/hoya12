@@ -638,6 +638,7 @@ def render_caregiver_notes_peds(
     hfmd,
     sputum=None,
     wheeze=None,
+    max_temp=None,
 ):
     st.markdown("---")
 
@@ -649,6 +650,10 @@ def render_caregiver_notes_peds(
         sputum=sputum, wheeze=wheeze
     )
     
+    def bullet(title, body):
+        st.markdown(f"**{title}**")
+        st.markdown(body.strip())
+
     # 아데노바이러스 의심 안내
     try:
         _mt = float(max_temp) if max_temp is not None else None
@@ -665,9 +670,6 @@ def render_caregiver_notes_peds(
         )
     st.subheader("보호자 설명 (증상별)")
 
-    def bullet(title, body):
-        st.markdown(f"**{title}**")
-        st.markdown(body.strip())
 
     if stool in ["3~4회", "5~6회", "7회 이상"]:
         bullet(
@@ -694,7 +696,7 @@ def render_caregiver_notes_peds(
             """
 - 10~15분마다 **소량씩 수분**(ORS/미지근한 물)
 - 우유·기름진 음식 일시 회피
-- **즉시 진료**: 6시간 이상 물도 못 마심 / 초록·커피색 토물 / 혈토
+- **6시간 이상 지속 구토는 오늘 중 진료**. 물도 못 마시거나 초록·커피색 토물 / 혈토가 있으면 즉시 진료.
             """,
         )
     if oliguria:
@@ -702,7 +704,7 @@ def render_caregiver_notes_peds(
             "🚨 탈수 의심(소변량 급감)",
             """
 - 입술 마름, 눈물 없음, 피부 탄력 저하, 축 늘어짐 동반 시 **중등~중증** 가능
-- **ORS 빠르게 보충**, 호전 없으면 진료
+- **오늘 중 진료**, 지속 구토 또는 심한 탈수 동반 시 즉시 평가. 의식이 명료하고 삼킬 수 있으면 ORS를 소량씩 제공.
             """,
         )
     if cough in ["조금", "보통", "심함"] or nasal in ["진득", "누런"]:
@@ -2047,18 +2049,30 @@ with t_peds:
     with col_rf4:
         red_dehydration = st.checkbox("탈수 의심(눈물↓·입마름)", key=wkey("p_red_dehyd"))
 
-    # 간단 위험 배지 산정
-    fever_flag = (max_temp is not None and max_temp >= 38.5)
-    danger_count = sum([1 if x else 0 for x in [red_seizure, red_bloodstool, red_night, red_dehydration, fever_flag]])
-    if red_seizure or red_bloodstool or (max_temp is not None and max_temp >= 39.0):
-        risk_badge = "🚨"
-        st.error("🚨 고위험 신호가 있습니다. 즉시 병원(응급실) 평가를 권합니다.")
-    elif danger_count >= 2:
-        risk_badge = "🟡"
-        st.warning("🟡 주의가 필요합니다. 수분 보충/해열제 가이드 준수하며 경과를 면밀히 관찰하세요.")
+    # P0: symptom-first screening; never default to a green safety verdict.
+    oncology_context = st.selectbox("현재 항암치료 중이거나 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("p_triage_oncology"))
+    try:
+        from emergency_engine import assess_pediatric
+        risk_badge, risk_message, risk_reasons = assess_pediatric(
+            fever=fever, max_temp=max_temp, anc=anc_val,
+            age_years=st.session_state.get(wkey("age_years")),
+            oncology={"예": True, "아니오": False}.get(oncology_context),
+            persistent_vomit=persistent_vomit, oliguria=oliguria, petechiae=petechiae,
+            red_seizure=red_seizure, red_bloodstool=red_bloodstool,
+            red_night=red_night, red_dehydration=red_dehydration,
+            wheeze=wheeze, hives=hives, abd_pain=abd_pain,
+            other_symptoms=any(v != "없음" for v in (nasal, cough, stool, eye, constipation, sputum)) or any((ear_pain, rash, migraine, hfmd)),
+        )
+    except Exception:
+        risk_badge, risk_message, risk_reasons = "⚠️", "판정 불가: 의료진에게 증상을 확인하세요.", []
+    risk_text = f"{risk_badge} {risk_message}" + (" — " + " / ".join(risk_reasons) if risk_reasons else "")
+    if risk_badge == "🚨":
+        st.error(risk_text)
+    elif risk_badge != "⚪":
+        st.warning(risk_text)
     else:
-        risk_badge = "🟢"
-        st.info("🟢 현재는 비교적 안정 신호입니다. 악화 시 바로 상위 단계 조치를 따르세요.")
+        st.info(risk_text)
+    st.caption("호흡곤란, 의식저하, 심한 증상 또는 이동이 어려운 경우 119. 항암치료 중 발열은 즉시 치료팀에 연락하세요.")
 
     # ORS(경구수분보충) 가이드 — 설사/지속구토/소변감소 시 노출
     if (stool != "없음") or persistent_vomit or oliguria or red_dehydration:
@@ -2136,7 +2150,7 @@ with t_peds:
     render_caregiver_notes_peds(
         stool=stool, fever=fever, persistent_vomit=persistent_vomit, oliguria=oliguria,
         cough=cough, nasal=nasal, eye=eye, abd_pain=abd_pain, ear_pain=ear_pain,
-        rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze
+        rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, max_temp=max_temp
     )
     try:
         notes = build_peds_notes(
@@ -2158,6 +2172,7 @@ with t_peds:
 
         pass
 
+    notes = risk_text + "\n" + notes
     st.session_state["peds_notes"] = notes
     with st.expander(f"{risk_badge} 소아 증상 요약(보고서용 저장됨)", expanded=False):
         st.text_area("요약 내용", value=notes, height=160, key=wkey("peds_notes_preview"))

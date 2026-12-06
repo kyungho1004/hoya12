@@ -95,7 +95,7 @@ def _severity_band(total:int)->Tuple[str,str]:
         return "⚠️ 주의", "가까운 시간 내 병원 확인 권장"
     if total >= 20:
         return "🟡 관찰", "가정관리 + 경과 관찰"
-    return "🟢 안정", "가정관리로 충분 (변화 시 재평가)"
+    return "⚪ 평가 제한", "점수만으로 안전 여부를 판단할 수 없습니다."
 
 def _top_drivers(score:Dict[str,int], k:int=3)->List[Tuple[str,int]]:
     return sorted([(k_,v) for k_,v in (score or {}).items() if v>0], key=lambda x: x[1], reverse=True)[:k]
@@ -146,7 +146,7 @@ def build_peds_notes(
     # 점수 요약
     if score:
         total = sum(int(v) for v in score.values())
-        flag, hint = _severity_band(total)
+        flag, hint = "참고 점수", "응급 여부는 증상별 평가 필요"
         tops = _top_drivers(score, 3)
         tops_str = " / ".join([f"{k} {v}" for k,v in tops]) if tops else "해당 없음"
         lines.append(f"[점수합] {total}점 — {flag} · {hint}")
@@ -164,10 +164,10 @@ def render_symptom_explain_peds(
 
     # --- 공통 상단: 점수 기반 프레임 ---
     total = sum(int(v) for v in (score or {}).values()) if score else 0
-    band, band_hint = _severity_band(total)
+    band, band_hint = "참고 점수", "응급 여부는 증상별 평가 필요"
     if score:
         with st.container(border=True):
-            st.markdown(f"### 📊 현재 위험 요약: **{band}**")
+            st.markdown(f"### 📊 증상 점수 요약: **{band}**")
             st.caption(band_hint)
             tops = _top_drivers(score, 3)
             if tops:
