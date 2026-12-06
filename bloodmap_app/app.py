@@ -969,9 +969,9 @@ with t_home:
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
     if level_tmp.startswith("🚨"):
-        st.error("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
+        st.error("현재 상태: " + level_tmp + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons_tmp)))
     elif level_tmp.startswith("🟧"):
-        st.warning("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
+        st.warning("현재 상태: " + level_tmp + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons_tmp)))
     else:
         st.info("현재 상태: " + level_tmp)
 
@@ -1014,11 +1014,11 @@ with t_home:
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
     )
     if level.startswith("🚨"):
-        st.error("응급도: " + level + " — " + " · ".join(reasons))
+        st.error("응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)))
     elif level.startswith("🟧"):
-        st.warning("응급도: " + level + " — " + " · ".join(reasons))
+        st.warning("응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)))
     else:
-        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
+        st.info("응급도: " + level + (" — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)) if reasons else ""))
 
 
     # ======= 홈: 피드백 (응급도 체크 하단) =======
@@ -1539,7 +1539,7 @@ with t_labs:
                 values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
                 if abbr == "PLT" and plt_error == "혈소판 단위 미확인":
-                    msg = "혈소판 단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 점수 계산 보류"
+                    msg = "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."
                 else:
                     msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
                 input_errors.append(msg)
@@ -2706,7 +2706,7 @@ def _build_hospital_summary(triage):
             unit = LAB_UNITS.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
         elif str(st.session_state.get(wkey(k), "") or "").strip():
-            lab_parts.append(f"{k}:단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 계산 보류" if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
+            lab_parts.append(f"{k}:혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다." if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
@@ -3027,6 +3027,10 @@ with t_report:
             lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
         if _unsafe_swallow:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
+        from clinical_integration import plain_reasons
+        for reason in plain_reasons(reasons):
+            lines.append(f"- {reason}")
+        lines.append("\n### 의료진용 상세 평가")
         for reason in dict.fromkeys(reasons):
             lines.append(f"- {reason}")
         lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
@@ -3121,7 +3125,7 @@ with t_report:
                     lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
                     if abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
-                        lab_lines.append(f"- {abbr} ({kor}): 단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 계산 보류")
+                        lab_lines.append(f"- {abbr} ({kor}): 혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다.")
                     else:
                         lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 정량적 판정 보류" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
             if lab_lines:

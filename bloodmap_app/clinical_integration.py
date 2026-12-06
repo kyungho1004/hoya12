@@ -161,3 +161,46 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if severity==3: reasons.append('생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.')
     elif severity==2: reasons.append('즉시 의료진 연락 및 응급 평가; 심한 증상 또는 이동 곤란 시 119')
     return LABELS[severity],list(dict.fromkeys(reasons))
+
+
+def plain_reason(reason):
+    """Display only: preserve original clinical reasons for hospital handoff."""
+    r = str(reason)
+    if r.startswith('혈소판 단위 미확인(입력'):
+        if '중증' in r:
+            return '혈소판이 매우 낮을 가능성이 있습니다. 출혈 위험이 있으므로 즉시 의료진에게 연락하고 검사 결과지의 단위를 확인하세요.'
+        return '혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인하고 의료진에게 문의하세요.'
+    if r.startswith('중증 저혈소판증 경보'):
+        return '혈소판이 매우 낮습니다. 출혈 위험이 있으므로 즉시 의료진의 평가를 받으세요. (' + r.split(': ',1)[-1] + ')'
+    if r.startswith('저혈소판증:'):
+        return '혈소판이 낮습니다. 치료팀에 문의하세요. (' + r.split(': ',1)[-1] + ')'
+    if r.startswith('TLS 가능 대사 이상 조합:'):
+        return '암세포가 급격히 파괴되면서 혈액 속 여러 수치에 위험한 변화가 생겼을 수 있습니다. 즉시 응급 평가를 받으세요. (종양용해증후군 의심)'
+    if r.startswith('KDIGO AKI 3단계'):
+        return '신장 기능이 심하게 저하된 상태가 의심됩니다. 즉시 의료진의 평가를 받으세요. (급성 신손상 3단계 가능)'
+    if r.startswith('현저한 Cr 상승'):
+        return '신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다. 즉시 의료진의 평가를 받으세요.'
+    if r.startswith('🚨 칼륨 이상'):
+        return '🚨 혈액 속 칼륨 수치가 위험한 범위입니다. 심장 박동에 문제가 생길 수 있으므로 즉시 의료진의 평가를 받으세요.'
+    if r.startswith('🚨 칼슘 이상'):
+        return '🚨 혈액 속 칼슘 수치가 위험한 범위입니다. 신경과 근육에 문제가 생길 수 있으므로 의료진의 평가를 받으세요.'
+    if r.startswith('🚨 나트륨 이상'):
+        return '🚨 혈액 속 나트륨 수치가 위험한 범위입니다. 즉시 의료진의 평가를 받으세요.'
+    if r == 'ISTH DIC 점수 미평가/평가 제한':
+        return '혈액 응고 상태를 평가하려면 추가 정보가 필요합니다.'
+    if r == 'AKI 미평가/평가 제한':
+        return '갑작스러운 신장 기능 저하 여부를 확인하려면 추가 정보가 필요합니다.'
+    if r.startswith('TLS 검사 동시성 미확인'):
+        return '검사들이 같은 시간대에 시행됐는지 확인되지 않아 종양용해증후군을 확정할 수 없습니다.'
+    if r.startswith('TLS 가능 대사 이상과 AKI 동반'):
+        return '혈액 속 여러 수치 이상과 신장 기능 저하가 함께 나타났습니다. 즉시 응급 평가를 받으세요.'
+    if r.startswith('저혈당 경보:'):
+        return '혈당이 낮습니다. 즉시 대응하고 의료진의 평가를 받으세요. (' + r.split(': ',1)[-1] + ')'
+    if r in ('ANC<500','ANC 500~999'):
+        return '감염을 막아주는 호중구가 부족합니다. (' + r + ')'
+    if r == '혈소판 <20k':
+        return '혈소판이 매우 낮습니다. (20,000/µL 미만)'
+    return r
+
+def plain_reasons(reasons):
+    return list(dict.fromkeys(plain_reason(r) for r in reasons))
