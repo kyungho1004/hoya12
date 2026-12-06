@@ -85,7 +85,7 @@ def render_profile(st,wkey):
     st.caption("BSA/BMI 참고용; 소아 BMI 백분위 미평가. 항암 용량 자동 계산 없음.")
 
 def render_renal(st,wkey,age,cr):
-    with st.expander("신장기능 / AKI 평가",expanded=True):
+    with st.expander("신기능 정밀 평가 (eGFR / AKI, 선택)",expanded=False):
         for k,label in (("baseline_cr","기저 Cr(mg/dL)"),("cr_hours","기저 Cr부터 현재까지 경과(h)"),("urine","측정 소변량(mL)"),("urine_hours","연속 측정 시간(h)")):
             st.text_input(label,key=wkey("p1_"+k),placeholder="미입력")
         st.checkbox("Cr 단위 mg/dL 및 검사 시점·연속 소변량 측정 확인",key=wkey("p1_same_interval"))
