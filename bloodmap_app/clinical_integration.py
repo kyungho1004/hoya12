@@ -33,6 +33,26 @@ def renal_risk_screen(labs, age, symptoms):
         notes.append('소변량 급감: 즉시 의료진 평가; 정확한 측정량 없이 AKI 병기 확정 불가')
     return severity, notes
 
+def glucose_risk_screen(labs, symptoms, avpu=None):
+    """Conservative low-glucose screen in mg/dL, not a diagnosis."""
+    from emergency_engine import number
+    raw = labs.get('Glu')
+    if raw is None or str(raw).strip() == '':
+        return 0, []
+    glucose = number(raw)
+    if glucose is None:
+        return 1, ['혈당 입력 오류: mg/dL 단위 및 수치 확인; 임상 판정 제외']
+    if glucose >= 70:
+        return 0, []
+    notes = [f'저혈당 경보: Glu {glucose:g} mg/dL (<70); 즉시 대응 및 의료진 평가 필요']
+    if glucose < 54:
+        notes.append('임상적으로 중요한 저혈당 (<54 mg/dL): 긴급 평가 필요')
+    if avpu in ('V', 'P', 'U') or symptoms.get('confusion') or symptoms.get('seizure') or symptoms.get('swallowing_difficulty'):
+        notes.append('저혈당과 의식저하/경련/삼킴 장애 동반: 즉시 119 및 소생 평가; 음식·음료를 입으로 주지 마세요.')
+        return 3, notes
+    notes.append('완전히 깨어 있고 안전하게 삼킬 수 있을 때만 기존 저혈당 대응 지침에 따라 빠르게 흡수되는 당을 섭취하고 15분 후 재측정하세요. 영유아는 의료진 지침을 우선하세요. 의식 또는 삼킴 상태가 불확실하면 경구 섭취 금지; 응급 도움을 요청하세요.')
+    return 2, notes
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -80,6 +100,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         return vital_screen(vital_inputs(st,wkey),age,hr,temp,symptoms,critical.get('lactate'),aki,any('DIC' in f for f in cf),fn)
     v = run('활력징후', vitals, {})
     raise_to(v.get('severity',0),v.get('notes',[]))
+    glucose_severity, glucose_notes = run('저혈당', lambda: glucose_risk_screen(labs, symptoms, st.session_state.get(wkey('vital_avpu'))), (0, []))
+    raise_to(glucose_severity, glucose_notes)
     def electrolytes():
         from alerts import _calc_banners
         return _calc_banners(labs)
