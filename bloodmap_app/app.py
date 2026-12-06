@@ -1463,7 +1463,7 @@ with t_labs:
                 if parsed:
                     for abbr, _ in order:
                         if abbr in parsed:
-                            st.session_state[wkey(abbr)] = parsed[abbr]
+                            st.session_state[wkey(abbr)] = str(parsed[abbr])
                     st.success(f"적용됨: {', '.join(list(parsed.keys())[:12])} ...")
                 else:
                     st.info("인식 가능한 수치를 찾지 못했습니다. 줄마다 '항목 값' 형태인지 확인해주세요.")
@@ -1476,7 +1476,14 @@ with t_labs:
     for i, (abbr, kor) in enumerate(order):
         with cols[i % 4]:
             unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
-            val = st.text_input(f"{abbr} — {kor}{unit}", value=str(st.session_state.get(wkey(abbr), "")), key=wkey(abbr))
+            lab_key = wkey(abbr)
+            # Text widgets require string session values, including pasted legacy values.
+            if lab_key not in st.session_state:
+                st.session_state[lab_key] = ""
+            elif not isinstance(st.session_state[lab_key], str):
+                raw = st.session_state[lab_key]
+                st.session_state[lab_key] = "" if raw is None else str(raw)
+            val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
             values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
                 st.warning("수치 형식 확인: 숫자만 입력하세요 (예: 1,200 또는 1.2).")
