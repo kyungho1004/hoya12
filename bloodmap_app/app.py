@@ -2629,14 +2629,16 @@ def _build_hospital_summary(triage):
     ]
     sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상"]
     sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "해당 없음"
-    pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu"]
+    pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
     lab_parts = []
     for k in pick:
         v = labs.get(k)
         if v not in (None, ""):
             unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
-    labs_line = ", ".join(lab_parts) if lab_parts else "—"
+        elif str(st.session_state.get(wkey(k), "") or "").strip():
+            lab_parts.append(f"{k}:입력 형식 오류")
+    labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
     risk_line = " · ".join(triage_reasons) or "입력 정보에 따른 제한적 평가"
@@ -2655,7 +2657,7 @@ def _build_hospital_summary(triage):
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
     _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
     vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
-    return f"활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    return f"활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2901,7 +2903,7 @@ with t_report:
             sec_dx = st.checkbox("진단명(암 선택)", True if use_dflt else False, key=wkey("sec_dx"))
         with colp2:
             sec_meds = st.checkbox("항암제 요약/부작용/병용경고", True if use_dflt else False, key=wkey("sec_meds"))
-            sec_labs = st.checkbox("피수치 전항목", True if use_dflt else False, key=wkey("sec_labs"))
+            sec_labs = st.checkbox("피수치 입력 항목", True if use_dflt else False, key=wkey("sec_labs"))
             sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))
 
@@ -2995,7 +2997,7 @@ with t_report:
                     lines.append("")
 
         if sec_labs:
-            lines.append("## 피수치 (모든 항목)")
+            lab_lines = []
             all_labs = [
                 ("WBC", "백혈구"),
                 ("Ca", "칼슘"),
@@ -3018,9 +3020,16 @@ with t_report:
             for abbr, kor in all_labs:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
                 unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
-                lines.append(f"- {abbr} ({kor}): {v if v not in (None, '') else '—'}{unit}")
-            lines.append(f"- ANC 분류: {anc_band(labs.get('ANC') if isinstance(labs, dict) else None)}")
-            lines.append("")
+                if v not in (None, ""):
+                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
+                elif str(st.session_state.get(wkey(abbr), "") or "").strip():
+                    lab_lines.append(f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
+            if lab_lines:
+                lines.append("## 피수치 (입력 항목)")
+                lines.extend(lab_lines)
+                if isinstance(labs, dict) and labs.get("ANC") not in (None, ""):
+                    lines.append(f"- ANC 분류: {anc_band(labs.get('ANC'))}")
+                lines.append("")
 
         if sec_diet:
             dlist = diets or []
