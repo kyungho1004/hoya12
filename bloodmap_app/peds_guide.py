@@ -44,6 +44,7 @@ def apap_ibuprofen_guidance_kst():
     """
     Return detailed APAP/IBU guidance strings, optionally weight-based if weight_kg exists in session state.
     """
+    return ['해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.']  # P0 safety hold; legacy calculation retained below
     wt = _get_weight_kg()
     age_y = _get_age_years()
     apap_range = "아세트아미노펜(APAP) **10–15 mg/kg** 4–6시간 간격, **하루 최대 60 mg/kg (절대 4회 초과 금지)**"
@@ -182,7 +183,7 @@ def render_symptom_explain_peds(
             "미온수 닦기, 얇은 옷, 실내 환기.",
             "아세트아미노펜(APAP) 또는 이부프로펜(IBU) 간격 준수(APAP ≥ 4시간, IBU ≥ 6시간).",
             "수분 섭취를 늘리고 활동을 줄이기.",
-            "예시(한국시간): 10:00에 APAP 15mg/kg → 다음 14:00 가능 / 12:00에 IBU 10mg/kg → 다음 18:00 가능.",
+            "다음 복용 시각은 처방과 실제 투약 기록을 담당 의료진에게 확인하세요.",
         ]
         w = [
             "39.0℃ 이상 지속, 처치에도 힘들어하거나 처짐 심하면 진료.",
@@ -426,22 +427,24 @@ def render_section_constipation():
                     st.write("- **자두/배** 등 변 완화 식품을 소량 제공하고, **지속 시 진료**를 권합니다.")
                 st.caption("※ 다음 경고 신호(혈변/검은변, 심한 복부팽만·복통, 고열, 담즙성 구토, 생후 1개월 미만, 체중감소/탈수)가 있으면 즉시 진료하세요.")
                 with st.expander("해열/통증 완화 (참고: 의료진 상담 후)", expanded=False):
-                    try:
-                        import peds_dose as PD
-                        age_guess = int(st.session_state.get(wkey("peds_age_const"), 24))
-                        weight_key = wkey("peds_w_const")
-                        weight_val = st.session_state.get(weight_key, 0.0)
-                        if not isinstance(weight_val, (int,float)) or weight_val <= 0:
-                            weight_val = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=weight_key)
-                        apap_ml, estw1 = PD.acetaminophen_ml(age_guess, weight_val if weight_val>0 else None)
-                        ibu_ml,  estw2 = PD.ibuprofen_ml(age_guess, weight_val if weight_val>0 else None)
-                        disp_w = weight_val if weight_val>0 else estw1
-                        st.caption(f"추정체중: {disp_w:.1f} kg (입력 없으면 월령 기반 추정)")
-                        st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
-                        st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
-                        st.caption("※ 금기/주의 질환에 따라 달라질 수 있으니, 반드시 의료진 지시에 따르세요.")
-                    except Exception:
-                        st.info("용량 계산 모듈이 준비되지 않았습니다.")
+                    st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+                    if False:  # P0 safety hold
+                        try:
+                            import peds_dose as PD  # legacy retained
+                            age_guess = int(st.session_state.get(wkey("peds_age_const"), 24))
+                            weight_key = wkey("peds_w_const")
+                            weight_val = st.session_state.get(weight_key, 0.0)
+                            if not isinstance(weight_val, (int,float)) or weight_val <= 0:
+                                weight_val = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=weight_key)
+                            apap_ml, estw1 = PD.acetaminophen_ml(age_guess, weight_val if weight_val>0 else None)
+                            ibu_ml,  estw2 = PD.ibuprofen_ml(age_guess, weight_val if weight_val>0 else None)
+                            disp_w = weight_val if weight_val>0 else estw1
+                            st.caption(f"추정체중: {disp_w:.1f} kg (입력 없으면 월령 기반 추정)")
+                            st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
+                            st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
+                            st.caption("※ 금기/주의 질환에 따라 달라질 수 있으니, 반드시 의료진 지시에 따르세요.")
+                        except Exception:
+                            st.info("용량 계산 모듈이 준비되지 않았습니다.")
 
 def render_section_diarrhea():
     with st.expander("🧒 소아 설사 체크", expanded=False):
@@ -472,17 +475,19 @@ def render_section_diarrhea():
             st.write("- **식사**: 기름진 음식/생과일 주스 피하고, 죽/바나나/감자 등 속 편한 음식.")
             st.write("- **지속 시 진료**: 48~72시간 지속되면 진료 권장.")
         with st.expander("해열/통증 완화 (참고: 의료진 상담 후)", expanded=False):
-            try:
-                import peds_dose as PD
-                weight_kg = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=wkey("peds_w_diarrhea"))
-                apap_ml, estw1 = PD.acetaminophen_ml(d_age, weight_kg if weight_kg>0 else None)
-                ibu_ml,  estw2 = PD.ibuprofen_ml(d_age, weight_kg if weight_kg>0 else None)
-                st.caption(f"추정체중: {estw1 if weight_kg<=0 else weight_kg:.1f} kg")
-                st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
-                st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
-                st.caption("※ 금기/주의 질환이 있을 수 있으니 반드시 의료진 지시에 따르세요.")
-            except Exception:
-                st.info("용량 계산 모듈이 준비되지 않았습니다.")
+            st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+            if False:  # P0 safety hold
+                try:
+                    import peds_dose as PD  # legacy retained
+                    weight_kg = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=wkey("peds_w_diarrhea"))
+                    apap_ml, estw1 = PD.acetaminophen_ml(d_age, weight_kg if weight_kg>0 else None)
+                    ibu_ml,  estw2 = PD.ibuprofen_ml(d_age, weight_kg if weight_kg>0 else None)
+                    st.caption(f"추정체중: {estw1 if weight_kg<=0 else weight_kg:.1f} kg")
+                    st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
+                    st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
+                    st.caption("※ 금기/주의 질환이 있을 수 있으니 반드시 의료진 지시에 따르세요.")
+                except Exception:
+                    st.info("용량 계산 모듈이 준비되지 않았습니다.")
 
 def render_section_vomit():
     with st.expander("🧒 소아 구토 체크", expanded=False):
@@ -513,14 +518,16 @@ def render_section_vomit():
             st.write("- **식사**: 구토 멈출 때까지는 무리한 식사 금지, 이후 죽/바나나 등 순한 음식.")
             st.write("- **지속 시 진료**: 24~48시간 지속되면 진료 권장.")
         with st.expander("해열/통증 완화 (참고: 의료진 상담 후)", expanded=False):
-            try:
-                import peds_dose as PD
-                weight_kg = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=wkey("peds_w_vomit"))
-                apap_ml, estw1 = PD.acetaminophen_ml(v_age, weight_kg if weight_kg>0 else None)
-                ibu_ml,  estw2 = PD.ibuprofen_ml(v_age, weight_kg if weight_kg>0 else None)
-                st.caption(f"추정체중: {estw1 if weight_kg<=0 else weight_kg:.1f} kg")
-                st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
-                st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
-                st.caption("※ 금기/주의 질환이 있을 수 있으니 반드시 의료진 지시에 따르세요.")
-            except Exception:
-                st.info("용량 계산 모듈이 준비되지 않았습니다.")
+            st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+            if False:  # P0 safety hold
+                try:
+                    import peds_dose as PD  # legacy retained
+                    weight_kg = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=wkey("peds_w_vomit"))
+                    apap_ml, estw1 = PD.acetaminophen_ml(v_age, weight_kg if weight_kg>0 else None)
+                    ibu_ml,  estw2 = PD.ibuprofen_ml(v_age, weight_kg if weight_kg>0 else None)
+                    st.caption(f"추정체중: {estw1 if weight_kg<=0 else weight_kg:.1f} kg")
+                    st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
+                    st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
+                    st.caption("※ 금기/주의 질환이 있을 수 있으니 반드시 의료진 지시에 따르세요.")
+                except Exception:
+                    st.info("용량 계산 모듈이 준비되지 않았습니다.")
