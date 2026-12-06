@@ -139,6 +139,34 @@ def merge_vital_level(level,reasons,result):
     n=max(old,result["severity"])
     labels=["⚪ LEVEL 0 — 특이 경보 없음/평가 제한","🟧 LEVEL 1 — 주의 및 재평가","🚨 LEVEL 2 — 응급","🚨 LEVEL 3 — 중환자 고위험"]
     reasons=list(reasons)+result["notes"]
-    if n==3: reasons.append("즉시 응급/소생 평가 및 ICU/PICU 협진 고려; 입실 확정 아님. 119 이용 고려")
+    if n >= 1:
+        reasons = [r for r in reasons if not r.startswith("입력된 정보에서 고위험 신호 미검출")]
+
+    if n==3: reasons.append("생명 위협 가능: 병원 밖에서는 즉시 119 신고. 검사 입력을 기다리지 마세요. 의료기관에서는 즉시 응급/소생 평가 및 ICU/PICU 협진 고려; 입실 확정 아님.")
     elif n==2: reasons.append("즉시 의료진 연락 및 응급 평가")
     return labels[n],list(dict.fromkeys(reasons))
+
+
+def independent_triage(v, age, hr, temp):
+    """Vital-only screening; no laboratory or diagnosis dependencies."""
+    result = vital_screen(v, age, hr, temp, {})
+    return (*merge_vital_level("", [], result), result)
+
+
+def render_independent_triage(st, wkey, age, hr, temp):
+    level, reasons, result = independent_triage(vital_inputs(st,wkey), age, hr, temp)
+    st.subheader("활력징후 단독 응급 평가")
+    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
+    if age is None:
+        st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이와 나이 확인 완료를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
+    if result["severity"] >= 2:
+        st.error(level)
+    elif result["severity"] == 1:
+        st.warning(level)
+    else:
+        st.info(level + " — 안전 보장 아님")
+    for reason in reasons:
+        st.write("• " + reason)
+    if result["map"] is not None:
+        st.caption(f"추정 평균동맥압(MAP): {result['map']:.1f} mmHg")
+    st.caption("미측정 값은 정상으로 간주하지 않습니다. 심한 호흡곤란, 새로 발생한 의식저하 또는 반응 없음은 수치와 관계없이 즉시 119에 신고하세요.")

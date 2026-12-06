@@ -873,6 +873,8 @@ with t_vitals:
 
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
+    from bloodmap_vital_p0 import render_independent_triage
+    render_independent_triage(st, wkey, age_years if renal_profile(st,wkey).get("age_confirm") else None, hr, temp)
 
 
 # [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
