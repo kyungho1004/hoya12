@@ -39,18 +39,23 @@ def evaluate(p, age, cr):
     c=positive(cr); u=number(p.get("urine")); ut=positive(p.get("urine_hours"))
     age=number(age) if p.get("age_confirm") else None
     stage=0; assessed=False; flags=[]; notes=[]
+    cr_stage=None; urine_stage=None; ratio=None
+    bw=positive(p.get("baseline_weight"))
     if age is not None and age>=1 and p.get("same_interval"):
         if c and b and dt and dt<=168:
             assessed=True; ratio=c/b
             if ratio>=3 or (c>=4 and (ratio>=1.5 or (dt<=48 and c-b>=0.3-1e-9))): stage=3
             elif ratio>=2: stage=2
             elif ratio>=1.5 or (dt<=48 and c-b>=0.3-1e-9): stage=1
+            cr_stage=stage
         rate=u/(w*ut) if w and ut and u is not None else None
         if rate is not None and ut>=6:
             assessed=True
-            if (u==0 and ut>=12) or (rate<0.3 and ut>=24): stage=max(stage,3)
-            elif rate<0.5 and ut>=12: stage=max(stage,2)
-            elif rate<0.5: stage=max(stage,1)
+            urine_stage=0
+            if (u==0 and ut>=12) or (rate<0.3 and ut>=24): urine_stage=3
+            elif rate<0.5 and ut>=12: urine_stage=2
+            elif rate<0.5: urine_stage=1
+            stage=max(stage,urine_stage)
     else: rate=None
     if stage: flags.append(f"KDIGO AKI {stage}단계 기준 충족 가능: 신속한 의료진 평가 필요")
     estimate=None
@@ -59,11 +64,17 @@ def evaluate(p, age, cr):
         except (ValueError,OverflowError,ZeroDivisionError): pass
     if stage>=2: notes.append("중등도 이상 AKI 가능: 즉시 응급 평가")
     if estimate is None: notes.append("eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요")
-    notes.append("AKI 기준 미충족은 AKI 배제 아님; 투석 및 소아 eGFR 기반 3단계 기준 미평가")
-    return dict(weight_kg=w,height_cm=h,baseline_weight_kg=positive(p.get("baseline_weight")),BSA_m2=math.sqrt(w*h/3600) if w and h else None,BMI=w/(h/100)**2 if w and h else None,eGFR=estimate,urine_ml_kg_h=rate,AKI_stage=stage if assessed else None,flags=flags,notes=notes)
+    if not assessed:
+        notes.append("AKI 평가 불가: 확인된 연령(1세 이상), 단위·시간 확인 및 유효한 Cr 쌍 또는 6시간 이상 소변량 필요")
+    elif not stage:
+        notes.append("평가 가능한 AKI 기준 미충족: AKI 배제 아님")
+    if cr_stage is None: notes.append("Cr 기준 평가 불가: 기저/현재 Cr 및 168시간 이내 경과·확인 필요")
+    if urine_stage is None: notes.append("소변량 기준 평가 불가: 실측 체중 및 6시간 이상 연속 측정·확인 필요")
+    notes.append("투석 및 소아 eGFR 기반 3단계 기준 미평가")
+    return dict(weight_kg=w,height_cm=h,baseline_weight_kg=bw,weight_change_kg=w-bw if w and bw else None,weight_change_pct=(w-bw)/bw*100 if w and bw else None,baseline_cr_mg_dl=b,current_cr_mg_dl=c,cr_elapsed_h=dt,cr_ratio=ratio,cr_delta_mg_dl=c-b if ratio is not None else None,urine_total_ml=u,urine_duration_h=ut,AKI_cr_stage=cr_stage,AKI_urine_stage=urine_stage,BSA_m2=math.sqrt(w*h/3600) if w and h else None,BMI=w/(h/100)**2 if w and h else None,eGFR=estimate,urine_ml_kg_h=rate,AKI_stage=stage if assessed else None,flags=flags,notes=notes)
 
 def summary(result):
-    return [f"{k}: {v:.3g}" for k,v in result.items() if k not in ("flags","notes") and v is not None] + result["flags"] + result["notes"]
+    return [f"{k}: {v:.6g}" for k,v in result.items() if k not in ("flags","notes") and v is not None] + result["flags"] + result["notes"]
 
 def render_profile(st,wkey):
     st.subheader("실측 신체정보")
@@ -80,6 +91,8 @@ def render_renal(st,wkey,age,cr):
         st.checkbox("Cr 단위 mg/dL 및 검사 시점·연속 소변량 측정 확인",key=wkey("p1_same_interval"))
         st.checkbox("현재 Cr mg/dL 및 안정 신기능 확인 (급성 변화 없음)",key=wkey("p1_stable"))
         result=evaluate(profile(st,wkey),age,cr)
+        if result["urine_ml_kg_h"] is not None:
+            st.caption(f"소변량 검산: {result['urine_total_ml']:g} mL / ({result['weight_kg']:g} kg × {result['urine_duration_h']:g} h) = {result['urine_ml_kg_h']:.6g} mL/kg/h")
         for line in summary(result): st.write(line)
         st.caption("eGFR mL/min/1.73m²: CKD-EPI 2021 / bedside Schwartz. AKI 및 약물 용량 결정에 단독 사용 금지.")
         return result
