@@ -1538,7 +1538,10 @@ with t_labs:
             else:
                 values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
-                msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
+                if abbr == "PLT" and plt_error == "혈소판 단위 미확인":
+                    msg = "혈소판 단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 점수 계산 보류"
+                else:
+                    msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
                 input_errors.append(msg)
                 st.warning(msg)
             msg = lab_validate(abbr, values[abbr], use_peds)
@@ -2703,7 +2706,7 @@ def _build_hospital_summary(triage):
             unit = LAB_UNITS.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
         elif str(st.session_state.get(wkey(k), "") or "").strip():
-            lab_parts.append(f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류")
+            lab_parts.append(f"{k}:단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 계산 보류" if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
@@ -3117,7 +3120,10 @@ with t_report:
                 if v not in (None, ""):
                     lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
-                    lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 판정 제외" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
+                    if abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
+                        lab_lines.append(f"- {abbr} ({kor}): 단위 미확인 — 잠재적 위험 평가 유지; 정량적 판정 및 ISTH 계산 보류")
+                    else:
+                        lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 정량적 판정 보류" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
             if lab_lines:
                 lines.append("## 피수치 (입력 항목)")
                 lines.extend(lab_lines)
