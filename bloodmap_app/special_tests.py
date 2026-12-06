@@ -44,7 +44,17 @@ def _fav_list():
     st.session_state.setdefault("fav_tests", [])
     return st.session_state["fav_tests"]
 
+def critical_inputs():
+    prefix = str(st.session_state.get("key", "guest#PIN")) + ":dic:"
+    result = {}
+    for group, keys in (("coag", ("inr","aptt","fib","dd","pt","control","uln","unit","category","context")), ("lactate", ("lactate",)), ("inflammation", ("pct",))):
+        if st.session_state.get(_tog_key(group), True):
+            result.update({k: st.session_state.get(prefix+k) for k in keys})
+    return result
+
+
 def special_tests_ui() -> List[str]:
+    prefix = str(st.session_state.get("key", "guest#PIN")) + ":dic:"
     lines: List[str] = []
     raw_results: List[str] = []
 
@@ -249,20 +259,32 @@ def special_tests_ui() -> List[str]:
 
             elif sec_id == "coag":
                 c1,c2,c3,c4 = st.columns(4)
-                with c1: inr  = _num(_record_input("PT-INR (프로트롬빈 시간-INR)", placeholder="예: 1.0"))
-                with c2: aptt = _num(_record_input("aPTT (활성화 부분 트롬보플라스틴 시간, sec)", placeholder="예: 30"))
-                with c3: fib  = _num(_record_input("Fibrinogen (피브리노겐, mg/dL)", placeholder="예: 300"))
-                with c4: dd   = _num(_record_input("D-dimer (디-다이머, µg/mL)", placeholder="예: 0.3"))
+                with c1: inr  = _num(_record_input("PT-INR (프로트롬빈 시간-INR)", key=prefix+"inr", placeholder="예: 1.0"))
+                with c2: aptt = _num(_record_input("aPTT (활성화 부분 트롬보플라스틴 시간, sec)", key=prefix+"aptt", placeholder="예: 30"))
+                with c3: fib  = _num(_record_input("Fibrinogen (피브리노겐, mg/dL)", key=prefix+"fib", placeholder="예: 300"))
+                with c4: dd   = _num(_record_input("D-dimer (디-다이머, µg/mL)", key=prefix+"dd", placeholder="예: 0.3"))
+                st.caption("ISTH overt DIC 참고 점수: 동일 검사 시점, 검사실 기준 및 임상적 DIC 관련 기저질환 확인 필요. 소아 검증 제한.")
+                _record_input("PT 실측 (sec)", key=prefix+"pt")
+                _record_input("PT 정상 대조 (sec)", key=prefix+"control")
+                _record_input("D-dimer 검사실 상한 (µg/mL, 동일 단위)", key=prefix+"uln")
+                st.selectbox("D-dimer 단위", ["미확인", "FEU", "DDU"], key=prefix+"unit")
+                st.selectbox("검사실 fibrin marker 상승 분류", ["미확인", "none", "moderate", "strong"], key=prefix+"category", format_func=lambda x: {"none":"상승 없음","moderate":"중등도 상승","strong":"현저 상승"}.get(x,x))
+                st.checkbox("DIC 관련 기저질환 및 동일 시점 검사 확인 (의료진 확인)", key=prefix+"context")
                 if inr is not None and inr >= 1.5: _emit(lines, "warn", f"INR {inr} ≥ 1.5 → 응고 저하/간기능 저하 가능")
                 if aptt is not None and aptt >= 40: _emit(lines, "warn", f"aPTT {aptt} ≥ 40s → 내인성 경로 지연")
                 if fib is not None and fib < 150: _emit(lines, "risk", f"Fibrinogen {fib} < 150 → 소모/간기능 저하")
-                if dd is not None and dd >= 0.5: _emit(lines, "warn", f"D-dimer {dd} ≥ 0.5 → 혈전/염증 반응 가능(임상과 함께)")
+                if dd is not None:
+                    from emergency_engine import number
+                    limit = number(st.session_state.get(prefix+"uln"))
+                    if limit and st.session_state.get(prefix+"unit") in ("FEU","DDU"):
+                        if dd > limit: _emit(lines, "warn", f"D-dimer {dd} > 검사실 상한 {limit} → 혈전/염증 반응 가능")
+                    else: _emit(lines, None, "D-dimer 단위/검사실 상한 미확인: 상승 정도 판정 제한")
 
             elif sec_id == "inflammation":
                 i1,i2,i3 = st.columns(3)
                 with i1: esr  = _num(_record_input("ESR (적혈구침강속도, mm/h)", placeholder="예: 10"))
                 with i2: ferr = _num(_record_input("Ferritin (페리틴, ng/mL)", placeholder="예: 100"))
-                with i3: pct  = _num(_record_input("PCT / Procalcitonin (프로칼시토닌, ng/mL)", placeholder="예: 0.05"))
+                with i3: pct  = _num(_record_input("PCT / Procalcitonin (프로칼시토닌, ng/mL)", key=prefix+"pct", placeholder="예: 0.05"))
                 if esr is not None and esr >= 40: _emit(lines, "warn", f"ESR {esr} ≥ 40 → 염증/만성질환 가능")
                 if ferr is not None and ferr >= 300: _emit(lines, "warn", f"Ferritin {ferr} ≥ 300 → 염증/철과부하 감별")
                 if pct is not None:
@@ -273,6 +295,14 @@ def special_tests_ui() -> List[str]:
                     _emit(lines, None, "PCT 단독으로 FN/패혈증을 배제하거나 응급도를 낮추지 마세요.")
 
             elif sec_id == "lactate":
-                lc = _num(_record_input("Lactate (젖산, mmol/L)", placeholder="예: 1.5"))
-                if lc is not None and lc >= 2: _emit(lines, "warn", f"Lactate {lc} ≥ 2 → 조직저산소/패혈증 감시")
+                lc = _num(_record_input("Lactate (젖산, mmol/L)", key=prefix+"lactate", placeholder="예: 1.5"))
+                if lc is not None and lc >= 4: _emit(lines, "risk", f"Lactate {lc} ≥ 4 → 고위험, 즉시 응급 평가; 쇼크 확진 아님")
+                elif lc is not None and lc >= 2: _emit(lines, "warn", f"Lactate {lc} ≥ 2 → 조직저산소/패혈증 감시")
+    from emergency_engine import coagulation_screen
+    values = critical_inputs()
+    flags, score = coagulation_screen(st.session_state.get("labs_dict", {}), values)
+    for flag in flags: _emit(lines, "risk", flag)
+    if any(values.get(k) not in (None, "") for k in ("inr","aptt","fib","dd","pt")):
+        lines.append("ISTH overt DIC 참고 점수: " + (str(score) + "/8 (5 이상이면 overt DIC 가능성; 확진 아님)" if score is not None else "산출 불가: 필수 검사/단위/임상 확인 필요"))
+        lines.append("소아, 항암성 골수억제, 간기능 저하 등에서는 점수 해석 제한; 낮은 점수로 DIC 배제 불가.")
     return raw_results + lines

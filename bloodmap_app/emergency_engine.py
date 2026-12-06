@@ -95,3 +95,27 @@ def assess_pediatric(*, fever, max_temp, anc=None, age_years=None, oncology=None
     if other_symptoms or fever != "없음":
         return "🟡", "증상 관찰 및 필요 시 의료진 상담 — 안전 판정 아님", []
     return "⚪", "평가 제한: 입력된 정보만으로 안전 여부를 판단할 수 없습니다.", []
+
+
+def coagulation_screen(labs, special):
+    """Conservative screening only; PLT in 10^3/uL, fibrinogen mg/dL."""
+    special = special or {}
+    p = number((labs or {}).get('PLT'))
+    i,a,f,d,pt,control,uln,lc = [number(special.get(k)) for k in ('inr','aptt','fib','dd','pt','control','uln','lactate')]
+    unit = special.get('unit')
+    category = special.get('category')
+    dd_high = d is not None and uln is not None and uln > 0 and unit in ('FEU','DDU') and d > uln
+    prolonged = (i is not None and i >= 1.5) or (a is not None and a >= 40) or (pt is not None and control is not None and control > 0 and pt-control >= 3)
+    low_fib = f is not None and f < 150
+    flags = []
+    if p is not None and p < 50 and prolonged and (low_fib or dd_high):
+        flags.append('소모성 응고장애/DIC 가능성: 혈소판 감소 + 응고시간 연장 + 추가 응고 이상; 즉시 평가 필요')
+    if lc is not None and lc >= 4:
+        flags.append('Lactate ≥4 mmol/L: 고위험, 즉시 응급 평가 필요')
+    score = None
+    if (p is not None and f is not None and pt is not None and pt > 0 and control is not None and control > 0 and d is not None and uln is not None and uln > 0 and unit in ('FEU','DDU') and category in ('none','moderate','strong') and ((d <= uln) == (category == 'none')) and special.get('context') is True):
+        delta = pt-control
+        score = (2 if p < 50 else 1 if p < 100 else 0) + {'none':0,'moderate':2,'strong':3}[category] + (2 if delta >= 6 else 1 if delta >= 3 else 0) + (1 if f < 100 else 0)
+        if score >= 5:
+            flags.append('ISTH overt DIC 참고 점수 ≥5: DIC 가능성 즉시 평가 필요')
+    return flags, score

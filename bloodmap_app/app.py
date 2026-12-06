@@ -547,8 +547,17 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # [Phase 1] Independent safety overlay; preserve original scores.
     from emergency_engine import overlay
-    return overlay(level, reasons, contrib, labs, temp_c, symptoms,
+    level, reasons, contrib = overlay(level, reasons, contrib, labs, temp_c, symptoms,
                    oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("p_triage_oncology"))))
+    from emergency_engine import coagulation_screen
+    from special_tests import critical_inputs
+    flags, score = coagulation_screen(labs, critical_inputs())
+    if flags:
+        level = "🚨 응급"
+        reasons = list(reasons) + ["Hard Stop: " + f for f in flags]
+        advice = "즉시 응급실 평가; 심한 증상 또는 이동이 어려우면 119"
+        if advice not in reasons: reasons.append(advice)
+    return level, reasons, contrib
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -2615,7 +2624,18 @@ def _build_hospital_summary(triage):
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
     risk_line = " · ".join(triage_reasons) or "입력 정보에 따른 제한적 평가"
-    return f"T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 응급도:{triage_level} — {risk_line}"
+    from special_tests import critical_inputs
+    from emergency_engine import number, coagulation_screen
+    critical = critical_inputs()
+    parts = []
+    for k, label in (("inr","INR"),("aptt","aPTT(sec)"),("fib","Fibrinogen(mg/dL)"),("dd","D-dimer(µg/mL)"),("pct","PCT(ng/mL)"),("lactate","Lactate(mmol/L)"),("pt","PT(sec)"),("control","PT control(sec)"),("uln","D-dimer ULN")):
+        v = number(critical.get(k))
+        if v is not None: parts.append(f"{label}:{v:g}")
+    if number(critical.get("dd")) is not None: parts.append("D-dimer 단위:" + str(critical.get("unit") or "미확인"))
+    _, score = coagulation_screen(labs, critical)
+    if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
+    special_line = ", ".join(parts) or "—"
+    return f"T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
