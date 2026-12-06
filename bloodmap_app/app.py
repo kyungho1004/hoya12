@@ -429,8 +429,8 @@ def wkey(name: str) -> str:
     return f"{who}:{name}"
 
 def _try_float(s):
-    from emergency_engine import parse_lab_number
-    return parse_lab_number(s)
+    from emergency_engine import number
+    return number(s)
 
 
 def _safe_float(v, default=0.0):
@@ -486,6 +486,8 @@ def anc_band(anc: float) -> str:
     return "🟢 정상(≥1500)"
 
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
+    from emergency_engine import sanitize_labs
+    labs, input_errors = sanitize_labs(labs)
     a = _try_float((labs or {}).get("ANC"))
     p = _try_float((labs or {}).get("PLT"))
     c = _try_float((labs or {}).get("CRP"))
@@ -547,6 +549,10 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # P0 integration: each independent evaluator fails closed.
     from clinical_integration import integrate
+    input_errors = list(dict.fromkeys(input_errors + st.session_state.get(wkey("lab_input_errors"), [])))
+    if input_errors:
+        reasons.extend(input_errors)
+        if level.startswith("🟢"): level = "🟧 주의"
     level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
     return level, reasons, contrib
 
@@ -1467,15 +1473,15 @@ with t_labs:
                         parts = [p for p in parts if p.strip()]
                         if len(parts) >= 2:
                             k = _normalize_abbr(parts[0])
-                            v = _try_float(parts[1])
-                            if k and (v is not None):
+                            v = parts[1].strip()
+                            if k in dict(order):
                                 parsed[k] = v
                                 continue
                         toks = s.split()
                         if len(toks) >= 2:
                             k = _normalize_abbr(toks[0])
-                            v = _try_float(" ".join(toks[1:]))
-                            if k and (v is not None):
+                            v = " ".join(toks[1:])
+                            if k in dict(order):
                                 parsed[k] = v
                 if parsed:
                     for abbr, _ in order:
@@ -1490,6 +1496,7 @@ with t_labs:
     st.caption("단위 확인: WBC·PLT는 ×10³/µL, ANC는 /µL. 예: PLT 28,000/µL → 28 입력. 기존 기록도 단위를 확인하세요.")
     cols = st.columns(4)
     values = {}
+    input_errors = []
     for i, (abbr, kor) in enumerate(order):
         with cols[i % 4]:
             unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
@@ -1503,11 +1510,15 @@ with t_labs:
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
             values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
-                st.warning("수치 형식 확인: 숫자만 입력하세요 (예: 1,200 또는 1.2).")
+                msg = f"{abbr} 입력 오류: 음수 또는 숫자 형식 오류 — 임상 판정 제외"
+                input_errors.append(msg)
+                st.warning(msg)
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
                 st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
-    labs_dict = st.session_state.get(wkey("labs_dict"), {})
+    from emergency_engine import sanitize_labs
+    st.session_state[wkey("lab_input_errors")] = input_errors
+    labs_dict, _ = sanitize_labs(st.session_state.get(wkey("labs_dict"), {}))
     labs_dict.update(values)
     st.session_state[wkey("labs_dict")] = labs_dict
     from renal_guard import render_renal

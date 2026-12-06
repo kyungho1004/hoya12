@@ -25,6 +25,14 @@ def number(value):
     return n if n is not None and n >= 0 else None
 
 
+def sanitize_labs(labs):
+    clean, errors = {}, []
+    for k, raw in (labs or {}).items():
+        clean[k] = number(raw)
+        if raw is not None and str(raw).strip() and clean[k] is None:
+            errors.append(f"{k} 입력 오류: 음수 또는 숫자 형식 오류 — 임상 판정 제외")
+    return clean, errors
+
 def assess(labs, temp, symptoms, oncology=None):
     labs, symptoms = labs or {}, symptoms or {}
     a, t = number(labs.get('ANC')), number(temp)
@@ -161,7 +169,11 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if oxygen not in ("실내공기","산소 공급 중"): missing.append("산소 공급")
     mapv=None
     if s is not None and d is not None:
-        if d>=s: flag(1,"혈압 조합 오류: DBP ≥ SBP, 즉시 재측정")
+        if d>=s:
+            flag(1,"혈압 조합 오류: DBP ≥ SBP, 즉시 재측정; 혈압 판정 제외")
+            vals.pop("sbp", None); vals.pop("dbp", None)
+            missing.extend(["sbp", "dbp"])
+            s=d=None
         else: mapv=(s+2*d)/3
     low=None; tach=False
     if age is not None:

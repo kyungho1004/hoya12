@@ -71,7 +71,11 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if oxygen not in ("실내공기","산소 공급 중"): missing.append("산소 공급")
     mapv=None
     if s is not None and d is not None:
-        if d>=s: flag(1,"혈압 조합 오류: DBP ≥ SBP, 즉시 재측정")
+        if d>=s:
+            flag(1,"혈압 조합 오류: DBP ≥ SBP, 즉시 재측정; 혈압 판정 제외")
+            vals.pop("sbp", None); vals.pop("dbp", None)
+            missing.extend(["sbp", "dbp"])
+            s=d=None
         else: mapv=(s+2*d)/3
     low=None; tach=False
     if age is not None:
