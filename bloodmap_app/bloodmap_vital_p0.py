@@ -135,7 +135,8 @@ def vital_summary(result):
     return lines
 
 def merge_vital_level(level,reasons,result):
-    old=2 if level.startswith("🚨") else 1 if level.startswith("🟧") and "평가 제한" not in level else 0
+    from clinical_integration import severity_of
+    old=severity_of(level)
     n=max(old,result["severity"])
     labels=["⚪ LEVEL 0 — 특이 경보 없음/평가 제한","🟧 LEVEL 1 — 주의 및 재평가","🚨 LEVEL 2 — 응급","🚨 LEVEL 3 — 중환자 고위험"]
     reasons=list(reasons)+result["notes"]

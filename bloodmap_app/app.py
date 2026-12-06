@@ -545,33 +545,9 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
 
     risk = sum(item["score"] for item in contrib)
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
-    # [Phase 1] Independent safety overlay; preserve original scores.
-    from emergency_engine import overlay
-    level, reasons, contrib = overlay(level, reasons, contrib, labs, temp_c, symptoms,
-                   oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("p_triage_oncology"))))
-    from emergency_engine import coagulation_screen
-    from special_tests import critical_inputs
-    flags, score = coagulation_screen(labs, critical_inputs())
-    from renal_guard import profile, evaluate
-    renal = evaluate(profile(st,wkey), st.session_state.get(wkey("age_years")), labs.get("Cr"))
-    if renal["AKI_stage"] is not None and renal["AKI_stage"] >= 2:
-        flags.extend(renal["flags"])
-    elif renal["flags"]:
-        reasons = list(reasons) + renal["flags"]
-        if not level.startswith("🚨"): level = "🟧 주의"
-    if flags:
-        level = "🚨 응급"
-        reasons = list(reasons) + ["Hard Stop: " + f for f in flags]
-        advice = "즉시 응급실 평가; 심한 증상 또는 이동이 어려우면 119"
-        if advice not in reasons: reasons.append(advice)
-    from bloodmap_vital_p0 import vital_inputs, vital_screen, merge_vital_level
-    _critical = critical_inputs()
-    _age = st.session_state.get(wkey("age_years")) if profile(st,wkey).get("age_confirm") else None
-    _vital = vital_screen(vital_inputs(st,wkey), _age, hr, temp_c, symptoms,
-                          _critical.get("lactate"), renal["AKI_stage"],
-                          any("DIC" in f for f in flags),
-                          any("호중구감소" in f for f in reasons))
-    level, reasons = merge_vital_level(level,reasons,_vital)
+    # P0 integration: each independent evaluator fails closed.
+    from clinical_integration import integrate
+    level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
     return level, reasons, contrib
 
 # ---------- Preload ----------
@@ -591,6 +567,9 @@ with st.sidebar:
     def _is_valid_pin(p):
         return p.isdigit() and 4 <= len(p) <= 8
     unique_key, was_modified, msg = ensure_unique_pin(f"{nickname}#{pin if pin else '0000'}", auto_suffix=True)
+    if st.session_state.get("key") != unique_key:
+        st.session_state.pop("_pin_last_auth_ts", None)
+        st.session_state.pop("_pin_ok", None)
     st.session_state["key"] = unique_key
     pin_timeout_min = st.number_input("PIN 재인증 타임아웃(분)", min_value=5, max_value=240, value=int(st.session_state.get("_pin_to",30) or 30), key="_pin_to")
     last_auth = st.session_state.get("_pin_last_auth_ts")
@@ -973,7 +952,7 @@ with t_home:
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
-            ("WBC", "Ca", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN")}
+            ("WBC", "Ca", "K", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN")}
     _home_sym = {name: st.session_state.get(wkey("sym_" + widget), False)
                  for name, widget in (("hematuria", "hematuria"), ("melena", "melena"),
                  ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
@@ -1335,7 +1314,7 @@ def render_symptom_explain_peds(*, stool, fever, persistent_vomit, oliguria, cou
         tips["수족구 의심"] = (t, w)
 
     try:
-        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
+        anc_val = _try_float(st.session_state.get(wkey("labs_dict"), {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
@@ -1466,6 +1445,7 @@ with t_labs:
         ("Cr", "크레아티닌"),
         ("PLT", "혈소판"),
         ("Na", "나트륨"),
+        ("K", "칼륨(mmol/L)"),
         ("AST", "AST"),
         ("T.B", "총빌리루빈"),
         ("ANC", "절대호중구"),
@@ -1527,9 +1507,9 @@ with t_labs:
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
                 st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
-    labs_dict = st.session_state.get("labs_dict", {})
+    labs_dict = st.session_state.get(wkey("labs_dict"), {})
     labs_dict.update(values)
-    st.session_state["labs_dict"] = labs_dict
+    st.session_state[wkey("labs_dict")] = labs_dict
     from renal_guard import render_renal
     render_renal(st,wkey,st.session_state.get(wkey("age_years")),values.get("Cr"))
     st.markdown(f"**참조범위 기준:** {'소아' if use_peds else '성인'} / **ANC 분류:** {anc_band(values.get('ANC'))}")
@@ -2072,7 +2052,7 @@ with t_peds:
 
     # ANC 기반 음식 안전 가이드(저호중구 시)
     try:
-        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
+        anc_val = _try_float(st.session_state.get(wkey("labs_dict"), {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
@@ -2542,7 +2522,7 @@ with t_special:
         ss = st.session_state
         _group = ss.get("onco_group") or ss.get("group") or ss.get("dx_group") or ss.get("암종") or ss.get("진단그룹") or ss.get("G")
         _disease = ss.get("onco_disease") or ss.get("disease") or ss.get("dx_disease") or ss.get("진단") or ss.get("D")
-        _labs = next((ss.get(k) for k in ("labs_dict", "_labs_df", "labs", "LABS", "input_labs") if ss.get(k) is not None), None)
+        _labs = next((ss.get(wkey(k)) for k in ("labs_dict", "_labs_df", "labs", "LABS", "input_labs") if ss.get(wkey(k)) is not None), None)
         # write back common aliases so special_tests.py (which may read different keys) can see consistent values
         for k, v in {
             "group": _group, "dx_group": _group, "암종": _group, "G": _group,
@@ -2628,7 +2608,7 @@ with t_special:
 
 # ---------- QR helper ----------
 def _build_hospital_summary(triage):
-    labs = st.session_state.get("labs_dict", {}) or {}
+    labs = st.session_state.get(wkey("labs_dict"), {}) or {}
     temp = st.session_state.get(wkey("cur_temp")) or "—"
     hr = st.session_state.get(wkey("cur_hr")) or "—"
     group = st.session_state.get("onco_group", "") or "—"
@@ -2691,7 +2671,7 @@ def _qr_image_bytes(text: str) -> bytes:
 with t_report:
     st.subheader("보고서 (.md/.txt/.pdf) — 모든 항목 포함")
 
-    labs = st.session_state.get("labs_dict", {}) or {}
+    labs = st.session_state.get(wkey("labs_dict"), {}) or {}
     group = st.session_state.get("onco_group", "")
     disease = st.session_state.get("onco_disease", "")
     meds = st.session_state.get("chemo_keys", [])
@@ -3027,6 +3007,7 @@ with t_report:
                 ("Cr", "크레아티닌"),
                 ("PLT", "혈소판"),
                 ("Na", "나트륨"),
+        ("K", "칼륨(mmol/L)"),
                 ("AST", "AST"),
                 ("T.B", "총빌리루빈"),
                 ("ANC", "절대호중구"),

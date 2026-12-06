@@ -126,11 +126,11 @@ def special_tests_ui() -> List[str]:
             if sec_id == "urine":
                 st.markdown("**요시험지/현미경 (Dipstick / Microscopy)**")
                 row1 = st.columns(6)
-                with row1[0]: alb = st.selectbox("Albumin (알부민뇨)", ["없음","+","++","+++"], index=0)
-                with row1[1]: hem = st.selectbox("Hematuria/Blood (혈뇨/잠혈)", ["없음","+","++","+++"], index=0)
-                with row1[2]: glu = st.selectbox("Glucose (요당)", ["없음","+","++","+++"], index=0)
-                with row1[3]: nit = st.selectbox("Nitrite (아질산염)", ["없음","+","++","+++"], index=0)
-                with row1[4]: leu = st.selectbox("Leukocyte esterase (백혈구 에스테라제)", ["없음","+","++","+++"], index=0)
+                with row1[0]: alb = st.selectbox("Albumin (알부민뇨)", ["미확인","없음","+","++","+++"], index=0)
+                with row1[1]: hem = st.selectbox("Hematuria/Blood (혈뇨/잠혈)", ["미확인","없음","+","++","+++"], index=0)
+                with row1[2]: glu = st.selectbox("Glucose (요당)", ["미확인","없음","+","++","+++"], index=0)
+                with row1[3]: nit = st.selectbox("Nitrite (아질산염)", ["미확인","없음","+","++","+++"], index=0)
+                with row1[4]: leu = st.selectbox("Leukocyte esterase (백혈구 에스테라제)", ["미확인","없음","+","++","+++"], index=0)
                 with row1[5]: sg  = _record_input("Specific gravity (요비중)", placeholder="예: 1.015")
 
                 row2 = st.columns(4)
@@ -139,12 +139,14 @@ def special_tests_ui() -> List[str]:
                 with row2[2]: upcr = _num(_record_input("UPCR (Protein/Cr, 단백/크레아티닌 비율, mg/gCr)", placeholder="예: 120"))
                 with row2[3]: acr  = _num(_record_input("ACR (Albumin/Cr, 알부민/크레아티닌 비율, mg/gCr)", placeholder="예: 25"))
 
+                if "미확인" in (alb, hem, glu, nit, leu):
+                    _emit(lines, None, "요시험지 일부 미확인: 음성으로 간주하지 않음")
                 # 시험지/정성
-                if alb!="없음": _emit(lines, "warn" if alb in ["+","++"] else "risk", f"알부민뇨 {alb} → 단백뇨 평가 필요")
-                if hem!="없음": _emit(lines, "warn" if hem in ["+","++"] else "risk", f"혈뇨(잠혈) {hem} → 요로계 출혈/염증 가능")
-                if glu!="없음": _emit(lines, "warn", f"요당 {glu} → 당뇨/세뇨관 이상 가능, 혈당 확인")
-                if nit!="없음": _emit(lines, "warn", f"아질산염 {nit} → 세균성 요로감염 가능")
-                if leu!="없음": _emit(lines, "warn" if leu in ["+","++"] else "risk", f"Leukocyte esterase {leu} → 백혈구뇨/요로감염 가능")
+                if alb in ("+","++","+++"): _emit(lines, "warn" if alb in ["+","++"] else "risk", f"알부민뇨 {alb} → 단백뇨 평가 필요")
+                if hem in ("+","++","+++"): _emit(lines, "warn" if hem in ["+","++"] else "risk", f"혈뇨(잠혈) {hem} → 요로계 출혈/염증 가능")
+                if glu in ("+","++","+++"): _emit(lines, "warn", f"요당 {glu} → 당뇨/세뇨관 이상 가능, 혈당 확인")
+                if nit in ("+","++","+++"): _emit(lines, "warn", f"아질산염 {nit} → 세균성 요로감염 가능")
+                if leu in ("+","++","+++"): _emit(lines, "warn" if leu in ["+","++"] else "risk", f"Leukocyte esterase {leu} → 백혈구뇨/요로감염 가능")
 
                 # 현미경 수치
                 if rbc is not None:
@@ -175,7 +177,7 @@ def special_tests_ui() -> List[str]:
                         _emit(lines, "ok",  f"ACR {acr} mg/gCr < 30 → A1 범주")
 
                 # 패턴 종합
-                uti_flag = ((wbc is not None and wbc >= 5) or leu!="없음" or nit!="없음")
+                uti_flag = ((wbc is not None and wbc >= 5) or leu in ("+","++","+++") or nit in ("+","++","+++"))
                 if uti_flag:
                     _emit(lines, "warn", "요로감염 의심 패턴 → 요배양/항생제 필요성 상담")
 
@@ -327,7 +329,7 @@ def special_tests_ui() -> List[str]:
                 elif lc is not None and lc >= 2: _emit(lines, "warn", f"Lactate {lc} ≥ 2 → 조직저산소/패혈증 감시")
     from emergency_engine import coagulation_screen
     values = critical_inputs()
-    flags, score = coagulation_screen(st.session_state.get("labs_dict", {}), values)
+    flags, score = coagulation_screen(st.session_state.get(str(st.session_state.get("key", "guest#PIN")) + ":labs_dict", {}), values)
     for flag in flags: _emit(lines, "risk", flag)
     if any(values.get(k) not in (None, "") for k in ("inr","aptt","fib","dd","pt")):
         lines.append("ISTH overt DIC 참고 점수: " + (str(score) + "/8 (5 이상이면 overt DIC 가능성; 확진 아님)" if score is not None else "산출 불가: 필수 검사/단위/임상 확인 필요"))
