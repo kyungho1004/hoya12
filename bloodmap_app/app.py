@@ -2988,12 +2988,13 @@ with t_report:
         with colp2:
             sec_meds = st.checkbox("항암제 요약/부작용/병용경고", True if use_dflt else False, key=wkey("sec_meds"))
             sec_labs = st.checkbox("피수치 입력 항목", True if use_dflt else False, key=wkey("sec_labs"))
-            if _critical_report or _unsafe_swallow:
+            if severity_of(level) >= 2 or _unsafe_swallow:
                 sec_diet = False
                 with st.expander("식이가이드 (응급 평가 후 참고)", expanded=False):
                     st.caption("응급 대응이 우선입니다. 현재 보고서에는 일반 식이 안내를 포함하지 않습니다.")
-                    for _diet in diets or []:
-                        st.write("- " + _diet)
+                    if not _unsafe_swallow:
+                        for _diet in diets or []:
+                            st.write("- " + _diet)
             else:
                 sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))

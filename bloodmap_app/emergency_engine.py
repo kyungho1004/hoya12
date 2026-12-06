@@ -110,6 +110,10 @@ def coagulation_screen(labs, special):
     special = special or {}
     p = number((labs or {}).get('PLT'))
     i,a,f,d,pt,control,uln,lc = [number(special.get(k)) for k in ('inr','aptt','fib','dd','pt','control','uln','lactate')]
+    # Zero is not a valid clotting time or laboratory upper limit.
+    pt = pt if pt is not None and pt > 0 else None
+    control = control if control is not None and control > 0 else None
+    uln = uln if uln is not None and uln > 0 else None
     unit = special.get('unit')
     category = special.get('category')
     dd_high = d is not None and uln is not None and uln > 0 and unit in ('FEU','DDU') and d > uln

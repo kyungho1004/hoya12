@@ -296,6 +296,11 @@ def special_tests_ui() -> List[str]:
                 _record_input("PT 실측 (sec)", key=prefix+"pt")
                 _record_input("PT 정상 대조 (sec)", key=prefix+"control")
                 _record_input("D-dimer 검사실 상한 (µg/mL, 동일 단위)", key=prefix+"uln")
+                from emergency_engine import number
+                for field, label in (("pt","PT 실측"),("control","PT 대조"),("uln","D-dimer 상한")):
+                    raw = st.session_state.get(prefix+field)
+                    if raw is not None and str(raw).strip() and (number(raw) is None or number(raw) <= 0):
+                        _emit(lines, "warn", label+" 입력 오류: 양수 필요; 해당 계산 제외")
                 st.selectbox("D-dimer 단위", ["미확인", "FEU", "DDU"], key=prefix+"unit")
                 if dd is not None: raw_results.append("D-dimer 단위: " + str(st.session_state.get(prefix+"unit", "미확인")))
                 st.selectbox("검사실 fibrin marker 상승 분류", ["미확인", "none", "moderate", "strong"], key=prefix+"category", format_func=lambda x: {"none":"상승 없음","moderate":"중등도 상승","strong":"현저 상승"}.get(x,x))

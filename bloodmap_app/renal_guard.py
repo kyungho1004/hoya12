@@ -41,6 +41,17 @@ def evaluate(p, age, cr):
     stage=0; assessed=False; flags=[]; notes=[]
     cr_stage=None; urine_stage=None; ratio=None
     bw=positive(p.get("baseline_weight"))
+    # Broad input sanity limits, not physiological reference ranges.
+    for key, value, low, high, label in (("weight",w,0.2,500,"체중"),("height",h,20,270,"신장"),("baseline_weight",bw,0.2,500,"기저 체중")):
+        raw=p.get(key)
+        if raw is not None and str(raw).strip() and (value is None or not low <= value <= high):
+            notes.append(label+" 입력 확인 필요: 단위/실측값 재확인; 관련 계산 제외")
+            if key=="weight": w=None
+            elif key=="height": h=None
+            else: bw=None
+    if w and h and not 5 <= w/(h/100)**2 <= 100:
+        notes.append("체중/신장 조합 재확인 필요: BMI 입력 검증 범위 밖; 관련 계산 제외")
+        w=h=None
     if age is not None and age>=1 and p.get("same_interval"):
         if c and b and dt and dt<=168:
             assessed=True; ratio=c/b

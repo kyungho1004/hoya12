@@ -92,6 +92,28 @@ def platelet_risk_screen(labs, raw, unit):
         return 1, [f'혈소판 단위 미확인(입력 {n:g}): 저혈소판증 가능성; 검사 단위 및 의료진 확인. 확정 수치 및 ISTH 계산에는 사용하지 않음.']
     return 1, ['혈소판 단위 미확인: 정상 판정 불가; 원본 검사 단위 확인 필요']
 
+def critical_electrolytes(labs, aki=None, tls=False):
+    """Conservative emergency screening; not a validated ICU score."""
+    from emergency_engine import number
+    k,ica,na = (number(labs.get(x)) for x in ('K','iCa','Na'))
+    severity, notes = 0, []
+    if k is not None and k >= 6:
+        severity = 3 if k >= 6.5 else 2
+        notes.append(f'고칼륨혈증 K {k:g} mmol/L: 즉시 응급 평가 및 심전도/심장 모니터링; 검체 용혈 확인으로 평가를 지연하지 마세요.')
+    if ica is not None and ica < 0.9:
+        severity = max(severity,2)
+        notes.append(f'중증 이온화 칼슘 저하 iCa {ica:g} mmol/L: 즉시 응급 평가 및 심전도 확인 필요')
+    if ica is not None and ica >= 1.6:
+        severity = max(severity,2)
+        notes.append(f'현저한 이온화 칼슘 상승 iCa {ica:g} mmol/L: 즉시 의료진 평가 필요')
+    if k is not None and k < 2.5:
+        severity=max(severity,2); notes.append('중증 저칼륨혈증: 즉시 응급 평가 및 심전도 확인 필요')
+    if na is not None and (na < 120 or na >= 160):
+        severity=max(severity,2); notes.append('중증 나트륨 이상: 즉시 응급 평가; 자가 교정 금지')
+    if tls and aki == 3 and k is not None and k >= 6:
+        severity=3; notes.append('TLS 가능성과 AKI 3단계 및 고칼륨혈증 동반: 생명 위협 가능, 즉시 응급 평가 및 심장 모니터링')
+    return severity, notes
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -113,6 +135,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         reasons.extend(messages)
     plt_severity, plt_notes = run('혈소판 위험 선별', lambda: platelet_risk_screen(labs, st.session_state.get(wkey('PLT')), st.session_state.get(wkey('plt_input_unit_v1'))), (0, []))
     raise_to(plt_severity, plt_notes)
+    if any(r.startswith('중증 저혈소판증 경보:') for r in plt_notes):
+        reasons = [r for r in reasons if r != '혈소판 <20k']
     def hard():
         from emergency_engine import assess
         return assess(labs, temp, symptoms, {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
@@ -149,6 +173,15 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     raise_to(glucose_severity, glucose_notes)
     tls_severity, tls_notes = run("TLS 위험 선별", lambda: tls_risk_screen(labs, renal_age, aki, st.session_state.get(wkey("p12_same_day"), False)), (0, []))
     raise_to(tls_severity, tls_notes)
+    es, en = run('중증 전해질', lambda: critical_electrolytes(labs, aki, tls_severity >= 2), (0, []))
+    raise_to(es, en)
+    for note in renal.get('notes', []):
+        if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
+    from emergency_engine import number
+    for field, label in (('pt','PT 실측'),('control','PT 대조'),('uln','D-dimer 상한')):
+        raw = critical.get(field)
+        if raw is not None and str(raw).strip() and (number(raw) is None or number(raw) <= 0):
+            raise_to(1, [label+' 입력 오류: 양수 필요; 해당 계산 제외'])
     def electrolytes():
         from alerts import _calc_banners
         return _calc_banners(labs)
