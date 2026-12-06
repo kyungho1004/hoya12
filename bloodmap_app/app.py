@@ -991,12 +991,65 @@ with t_home:
     level_tmp, reasons_tmp, contrib_tmp = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
-    if level_tmp.startswith("🚨"):
-        st.error("현재 상태: " + level_tmp + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons_tmp)))
-    elif level_tmp.startswith("🟧"):
-        st.warning("현재 상태: " + level_tmp + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons_tmp)))
+    # Display-only initial state: never suppress an actual clinical warning.
+    def _home_waiting(level, reasons, state, key, lab_names, symptoms):
+        from clinical_integration import severity_of
+        if severity_of(level) >= 2 or any(symptoms.values()):
+            return False
+        missing_only = (
+            "미평가/미확인: ",
+            "eGFR 산출 보류:",
+            "AKI 미평가/평가 제한",
+            "ISTH DIC 점수 미평가/평가 제한",
+            "입력된 정보에서 고위험 신호 미검출",
+        )
+        if any(not str(r).startswith(missing_only) for r in reasons):
+            return False
+        fields = tuple(lab_names) + (
+            "cur_temp", "cur_hr", "vital_sbp", "vital_dbp", "vital_spo2",
+            "vital_rr", "vital_crt", "vital_bp95s", "vital_bp95d",
+            "p1_weight", "p1_height", "p1_baseline_weight", "p1_baseline_cr",
+            "p1_cr_hours", "p1_urine", "p1_urine_hours",
+        )
+        def entered(value):
+            return value is not None and str(value).strip() != ""
+        if any(entered(state.get(key(k))) for k in fields):
+            return False
+        if state.get(key("vital_avpu")) in ("A", "V", "P", "U"):
+            return False
+        if state.get(key("vital_oxygen")) in ("실내공기", "산소 공급 중"):
+            return False
+        # Include special-test values, including non-critical selected tests.
+        prefix = str(state.get("key", "guest#PIN")) + ":dic:"
+        for k in state.keys():
+            if str(k).startswith(prefix):
+                value = state.get(k)
+                if isinstance(value, bool):
+                    if value: return False
+                elif entered(value) and str(value) not in ("미확인", "모름/미확인"):
+                    return False
+        return True
+
+    _home_is_waiting = _home_waiting(level_tmp, reasons_tmp, st.session_state, wkey, labs.keys(), _home_sym)
+    if _home_is_waiting:
+        st.info("⚪ 평가 대기 — 검사 정보 미입력")
+        st.caption("혈액검사 또는 활력징후를 입력하거나 증상을 선택하세요. 현재 정보만으로 정상 여부나 응급 위험도를 판단할 수 없습니다.")
     else:
-        st.info("현재 상태: " + level_tmp)
+        from clinical_integration import plain_reasons
+        _home_display = plain_reasons(reasons_tmp)
+        _home_message = "현재 상태: " + level_tmp
+        if level_tmp.startswith(("🚨", "🟧")):
+            (st.error if level_tmp.startswith("🚨") else st.warning)(_home_message)
+        else:
+            st.info(_home_message)
+        for _reason in _home_display:
+            if not _reason.startswith("미평가/미확인:"):
+                st.write("• " + _reason)
+        _missing = [r for r in _home_display if r.startswith("미평가/미확인:")]
+        if _missing:
+            with st.expander("미확인 활력징후 상세", expanded=False):
+                for _reason in _missing:
+                    st.write(_reason)
 
     st.markdown("---")
 
@@ -1030,19 +1083,16 @@ with t_home:
     if alerts:
         for msg in alerts:
             st.error(msg)
-    else:
+    elif not _home_is_waiting:
         st.caption("입력된 정보에서 추가 위험 조합이 감지되지 않았습니다. 응급상황을 배제할 수는 없습니다.")
 
     level, reasons, contrib = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
     )
-    if level.startswith("🚨"):
-        st.error("응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)))
-    elif level.startswith("🟧"):
-        st.warning("응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)))
-    else:
-        st.info("응급도: " + level + (" — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons)) if reasons else ""))
-
+    # Retain the second evaluation and show it if its result differs.
+    if (level, reasons) != (level_tmp, reasons_tmp):
+        _message = "응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons))
+        (st.error if level.startswith("🚨") else st.warning if level.startswith("🟧") else st.info)(_message)
 
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
