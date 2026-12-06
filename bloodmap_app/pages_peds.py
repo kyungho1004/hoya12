@@ -107,7 +107,7 @@ def render_carelog_tips():
             "- 케어로그 저장 경로: `/mnt/data/care_log` (외부 저장 유지)."
         )
 
-def render_peds_scores_display_enhanced():
+def _render_peds_scores_display_proxy():
     """점수의 '표시부'만 외부 렌더. 계산은 기존 app.py 로직에 위임.
     - 가능한 경우, 내부 렌더러 호출(있으면 사용; 없으면 무시)
     - 존재하지 않거나 예외 시 조용히 폴백
@@ -148,7 +148,7 @@ def render_peds_page() -> None:
 
 def render_peds_scores_display_enhanced():
     """표시 레이아웃만 개선. 계산/데이터는 기존 본문 로직(앱)을 그대로 사용.
-    내부적으로 render_peds_scores_display_enhanced()를 호출한다.
+    내부적으로 _render_peds_scores_display_proxy()를 호출한다.
     """
     import streamlit as st
     st.markdown('<div id="peds_scores"></div>', unsafe_allow_html=True)
@@ -161,5 +161,5 @@ def render_peds_scores_display_enhanced():
                 "- 레이아웃만 개선되며, /mnt/data 경로·가드레일·케어로그 등은 변경되지 않습니다."
             )
         # 실제 표시부 호출(있으면 사용)
-        render_peds_scores_display_enhanced()
+        _render_peds_scores_display_proxy()
 

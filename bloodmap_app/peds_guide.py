@@ -190,17 +190,17 @@ def render_symptom_explain_peds(
             "경련/의식저하/호흡곤란 동반 시 즉시 병원.",
         ]
         tips["발열 관리"] = (t, w)
-    try:
-        _ay = _get_age_years()
-    except Exception:
-        _ay = None
-    extra = []
-    if _ay is not None and _ay < 0.25:
-        extra.append("⚠️ **생후 3개월 미만**의 38.0℃ 이상 발열은 **응급 평가 권장** — 즉시 의료진과 상의/내원.")
-    for dl in apap_ibuprofen_guidance_kst():
-        extra.append(dl)
-    if extra:
-        tips["발열 관리"] = (t + extra, w)
+        try:
+            _ay = _get_age_years()
+        except Exception:
+            _ay = None
+        extra = []
+        if _ay is not None and _ay < 0.25:
+            extra.append("⚠️ **생후 3개월 미만**의 38.0℃ 이상 발열은 **응급 평가 권장** — 즉시 의료진과 상의/내원.")
+        for dl in apap_ibuprofen_guidance_kst():
+            extra.append(dl)
+        if extra:
+            tips["발열 관리"] = (t + extra, w)
 
 
     # --- URI / 독감 계열 ---
@@ -236,8 +236,8 @@ def render_symptom_explain_peds(
         if sore_throat:
             t.append("인후통 동반: 휴식·수분·진통해열제 병행, 가글 습관 유지(처방 범위 내).")
         tips["아데노바이러스(인후결막열) 의심"] = (t, w)
-    t.extend(["눈 분비물 가라앉을 때까지 **공용 수건/베개 금지**.", "증상 심할 땐 **등원/등교 보류** 권고(의료진 판단 우선)."])
-    tips["아데노바이러스(인후결막열) 의심"] = (t, w)
+        t.extend(["눈 분비물 가라앉을 때까지 **공용 수건/베개 금지**.", "증상 심할 땐 **등원/등교 보류** 권고(의료진 판단 우선)."])
+        tips["아데노바이러스(인후결막열) 의심"] = (t, w)
 
 
     # --- RSV / Bronchiolitis ---
@@ -279,12 +279,12 @@ def render_symptom_explain_peds(
             if rr_val >= thr:
                 w.insert(0, f"호흡수 {rr_val}/분 ≥ 연령 기준({thr}/분) → **응급 평가 필요**.")
         tips[rsv_title] = (t, w)
-    t.extend(["수유/수분은 **소량·자주**로 피로 줄이기.", "실내 가습/미온수 목욕 등 **가습 환경** 유지(과도한 냉방 금지)."])
-    tips[rsv_title] = (t, w)
+        t.extend(["수유/수분은 **소량·자주**로 피로 줄이기.", "실내 가습/미온수 목욕 등 **가습 환경** 유지(과도한 냉방 금지)."])
+        tips[rsv_title] = (t, w)
 
 
     # --- GI / Dehydration ---
-    if stool != "없음" or persistent_vomit or oliguria:
+    if (stool not in (None, "", "없음") and "변비" not in str(stool)) or persistent_vomit or oliguria:
         t = [
             "OR S(WHO) 또는 전해질 음료를 소량·자주.",
             "구토 30분간 휴식 후, 5~10분 간격 극소량부터 재시도.",
@@ -296,25 +296,9 @@ def render_symptom_explain_peds(
         ]
         tips["장 증상(설사/구토/소변감소)"] = (t, w)
 
-    # 변비는 별도 조건으로 분리하여 선택된 경우에만 안내
-    try:
-        _stool_str = str(stool) if stool is not None else ""
-    except Exception:
-        _stool_str = ""
-    if isinstance(_stool_str, str) and ("변비" in _stool_str):
-        t_c = [
-            "수분 섭취 늘리기, 섬유질(과일·야채) 보강.",
-            "배변습관 일정화(식후 10~15분 변기 앉기), 무리한 힘주기 피하기.",
-        ]
-        w_c = [
-            "복통 심함, 항문열상 의심, 체중감소·구토 동반 시 진료.",
-        ]
-        tips["변비 관리"] = (t_c, w_c)
-    for _ln in ors_guidance():
-        t.append(_ln)
-    tips["장 증상(설사/구토/소변감소)"] = (t, w)
-
-
+        for _ln in ors_guidance():
+            t.append(_ln)
+        tips["장 증상(설사/구토/소변감소)"] = (t, w)
 
     # 변비는 별도 조건으로 분리하여 선택된 경우에만 안내
     try:
