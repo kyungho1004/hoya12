@@ -547,7 +547,8 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # [Phase 1] Independent safety overlay; preserve original scores.
     from emergency_engine import overlay
-    return overlay(level, reasons, contrib, labs, temp_c, symptoms)
+    return overlay(level, reasons, contrib, labs, temp_c, symptoms,
+                   oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("triage_oncology"))))
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -932,6 +933,11 @@ with t_home:
     oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
     persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
 
+    st.selectbox("현재 항암치료 중 또는 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("triage_oncology"))
+    from care_log_ui import render as render_care_log
+    from alerts import render_risk_banner
+    render_care_log(st, wkey=wkey)
+    render_risk_banner(st, labs={}, care_log=st.session_state.get(wkey("care_log"), []))
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -1480,9 +1486,10 @@ with t_labs:
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
                 st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
-    labs_dict = st.session_state.get("labs_dict", {})
-    labs_dict.update(values)
+    labs_dict = dict(values)
     st.session_state["labs_dict"] = labs_dict
+    from renal_guard import render_egfr
+    render_egfr(st, wkey, values.get("Cr"))
     st.markdown(f"**참조범위 기준:** {'소아' if use_peds else '성인'} / **ANC 분류:** {anc_band(values.get('ANC'))}")
 
 # DX
@@ -2176,6 +2183,8 @@ with t_peds:
     default_wt = _safe_float(prev_wt, 0.0)
     wt = st.number_input("체중(kg)", min_value=0.0, max_value=200.0, value=default_wt, step=0.1, key=wkey("wt_peds_num"))
     st.session_state[wkey("wt_peds")] = wt
+    from antipyretic_guard import render_review
+    render_review(st, wkey, wt)
     if False:  # P0 safety hold: retain legacy code for reviewed reactivation
         try:
             ap_ml_1, ap_ml_max = acetaminophen_ml(wt)

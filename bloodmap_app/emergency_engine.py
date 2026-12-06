@@ -25,12 +25,13 @@ def number(value):
     return n if n is not None and n >= 0 else None
 
 
-def assess(labs, temp, symptoms):
+def assess(labs, temp, symptoms, oncology=None):
     labs, symptoms = labs or {}, symptoms or {}
     a, t = number(labs.get('ANC')), number(temp)
     flags = []
     for key, reason in (
         ('confusion', '의식저하/혼돈'),
+        ('seizure', '경련'),
         ('thunderclap', '갑작스러운 극심한 두통'),
         ('dyspnea', '호흡곤란'),
         ('chest_pain', '흉통'),
@@ -39,6 +40,8 @@ def assess(labs, temp, symptoms):
             flags.append(reason)
     if a is not None and a < 500 and t is not None and t >= 38.0:
         flags.append('발열 + ANC<500: 발열성 호중구감소증 의심')
+    if oncology is True and t is not None and t >= 38:
+        flags.append('항암치료/면역저하 중 발열: 즉시 치료팀 연락 및 응급 평가')
     if symptoms.get('oliguria') is True and symptoms.get('persistent_vomit') is True:
         flags.append('소변량 급감 + 지속 구토: 중증 탈수 등 평가 필요')
     if symptoms.get('melena') is True or symptoms.get('hematochezia') is True:
@@ -47,8 +50,8 @@ def assess(labs, temp, symptoms):
         flags.append('시야 이상 + 의식 변화')
     return flags
 
-def overlay(level, reasons, contrib, labs, temp, symptoms):
-    flags = assess(labs, temp, symptoms)
+def overlay(level, reasons, contrib, labs, temp, symptoms, oncology=None):
+    flags = assess(labs, temp, symptoms, oncology)
     if flags:
         return '🚨 응급', list(reasons) + ['Hard Stop: ' + f for f in flags] + ['즉시 응급실 평가; 심한 증상 또는 이동이 어려우면 119'], contrib
     if level.startswith('🟢'):

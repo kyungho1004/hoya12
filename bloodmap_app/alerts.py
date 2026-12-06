@@ -9,39 +9,39 @@ def _safe_get(d, key, default=None):
         return default
 
 def _coerce_float(x, default=None):
-    try:
-        return float(x)
-    except Exception:
-        return default
+    from emergency_engine import number
+    n = number(x)
+    return default if n is None else n
+
 
 def _is_recent_red_flag(care_log, minutes=30):
-    # care_log 포맷 자유—최소한 최근 30분 안에 🚨 기록이 있으면 True
-    try:
-        entries = care_log or []
-        if not isinstance(entries, (list, tuple)) or not entries:
-            return False
-        # 항목에 'time'과 'flag'/'emoji'가 들어있다고 가정, 없으면 best-effort
-        import datetime as _dt
-        now = _dt.datetime.now()
-        for e in reversed(entries):
-            t = e.get("time") or e.get("ts") or e.get("timestamp")
-            if isinstance(t, (int, float)):
-                dt = _dt.datetime.fromtimestamp(t)
+    import datetime as dt
+    kst = dt.timezone(dt.timedelta(hours=9))
+    now = dt.datetime.now(dt.timezone.utc)
+    if not isinstance(care_log, (list, tuple)):
+        return False
+    for e in reversed(care_log):
+        if not isinstance(e, dict):
+            continue
+        try:
+            t = next((e[k] for k in ('time', 'ts', 'timestamp', 'ts_kst') if e.get(k) is not None), None)
+            if isinstance(t, (int, float)) and not isinstance(t, bool):
+                stamp = dt.datetime.fromtimestamp(t, dt.timezone.utc)
             elif isinstance(t, str):
-                try:
-                    dt = _dt.datetime.fromisoformat(t)
-                except Exception:
-                    continue
+                stamp = dt.datetime.fromisoformat(t.replace('Z', '+00:00'))
+            elif isinstance(t, dt.datetime):
+                stamp = t
             else:
                 continue
-            if (now - dt).total_seconds() <= minutes * 60:
-                # 내용에 🚨, fever, seizure 등 키워드가 있으면 red flag
-                s = (e.get("text") or e.get("note") or e.get("type") or "") + str(e)
-                if any(k in s for k in ["🚨", "고열", "응급", "shock", "se저", "호흡곤란"]):
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=kst)
+            if 0 <= (now - stamp).total_seconds() <= minutes * 60:
+                if any(k in str(e).lower() for k in ('🚨', '고열', '응급', 'shock', 'seizure', '경련', '호흡곤란')):
                     return True
-        return False
-    except Exception:
-        return False
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
+    return False
+
 
 def _calc_banners(labs):
     # labs dict에서 최소한의 응급 기준만 확인 (Na, K, Ca, ANC, CRP 등)
@@ -57,7 +57,7 @@ def _calc_banners(labs):
     if anc is not None and anc < 500:
         flags.append(("🚨 호중구감소(ANC<500)", "감염 위험이 매우 높습니다. 38.0℃ 이상이면 즉시 병원 연락."))
     if temp is not None and temp >= 38.5:
-        flags.append(("🚨 고열", "해열제 복용 여부 확인 후 병원 연락 권장(39.0℃ 즉시 병원)."))
+        flags.append(("🚨 고열", "항암치료 중이면 즉시 치료팀 연락. 해열제로 평가를 지연하지 마세요."))
     if na is not None and (na < 125 or na > 155):
         flags.append(("🚨 나트륨 이상", "신경학적 증상 위험. 수분/이뇨/투석 여부 점검 필요."))
     if k is not None and (k < 2.8 or k > 6.0):
@@ -91,4 +91,4 @@ def render_risk_banner(st, labs=None, care_log=None, now_kst=None):
                 st.warning(f"**{title}** · {msg}")
     except Exception:
         # 표시 실패는 조용히 무시 (앱 유지)
-        pass
+        st.warning("위험 배너 평가 실패: 의료진에게 상태를 확인하세요.")

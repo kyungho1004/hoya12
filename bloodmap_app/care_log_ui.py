@@ -10,18 +10,19 @@ def render(st, wkey=None, profile=None):
     """
     try:
         ss = st.session_state
-        log = ss.get("care_log")
+        log_key = wkey("care_log") if callable(wkey) else "care_log"
+        log = ss.get(log_key)
         if log is None:
-            ss["care_log"] = []
-            log = ss["care_log"]
+            ss[log_key] = []
+            log = ss[log_key]
 
         with st.expander("📝 케어 로그 (추가 패널)", expanded=False):
             c1, c2 = st.columns([2,1])
             note = c1.text_input("메모", key=(wkey("cl_note") if callable(wkey) else "cl_note"))
             if c2.button("추가", key=(wkey("cl_add") if callable(wkey) else "cl_add")):
                 import datetime as _dt
-                ss["care_log"].append({
-                    "time": _dt.datetime.now().isoformat(timespec="seconds"),
+                ss[log_key].append({
+                    "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
                     "text": note or "",
                 })
                 st.success("추가됨")
