@@ -177,8 +177,10 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     raise_to(es, en)
     for note in renal.get('notes', []):
         if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
-    from emergency_engine import validate_coag_inputs
-    _, coag_errors = validate_coag_inputs(critical)
+    def check_coag():
+        from emergency_engine import validate_coag_inputs
+        return validate_coag_inputs(critical)
+    _, coag_errors = run('응고 입력 검증', check_coag, ({}, []))
     if coag_errors: raise_to(1, coag_errors)
     def electrolytes():
         from alerts import _calc_banners
@@ -211,6 +213,12 @@ def plain_reason(reason):
         return '신장 기능이 심하게 저하된 상태가 의심됩니다. 즉시 의료진의 평가를 받으세요. (급성 신손상 3단계 가능)'
     if r.startswith('현저한 Cr 상승'):
         return '신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다. 즉시 의료진의 평가를 받으세요.'
+    if r.startswith('고칼륨혈증 K'):
+        return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사가 필요합니다.'
+    if r.startswith('중증 이온화 칼슘 저하'):
+        return '혈액 속 실제로 작용하는 칼슘이 매우 낮습니다. 즉시 응급 평가와 심전도 검사가 필요합니다.'
+    if r.startswith('TLS 가능성과 AKI 3단계'):
+        return '여러 검사 이상과 심한 신장 손상이 함께 나타나 생명을 위협할 수 있습니다. 즉시 응급 평가를 받으세요.'
     if r.startswith('🚨 칼륨 이상'):
         return '🚨 혈액 속 칼륨 수치가 위험한 범위입니다. 심장 박동에 문제가 생길 수 있으므로 즉시 의료진의 평가를 받으세요.'
     if r.startswith('🚨 칼슘 이상'):
@@ -234,4 +242,7 @@ def plain_reason(reason):
     return r
 
 def plain_reasons(reasons):
-    return list(dict.fromkeys(plain_reason(r) for r in reasons))
+    result = list(dict.fromkeys(plain_reason(r) for r in reasons))
+    if any(r.startswith("혈소판이 매우 낮을 가능성이") for r in result):
+        result = [r for r in result if r != "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."]
+    return result

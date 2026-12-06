@@ -38,6 +38,7 @@ def evaluate(p, age, cr):
     w,h,b,dt = [positive(p.get(k)) for k in ("weight","height","baseline_cr","cr_hours")]
     c=positive(cr); u=number(p.get("urine")); ut=positive(p.get("urine_hours"))
     age=number(age) if p.get("age_confirm") else None
+    if age is not None and age > 120: age=None
     stage=0; assessed=False; flags=[]; notes=[]
     cr_stage=None; urine_stage=None; ratio=None
     bw=positive(p.get("baseline_weight"))

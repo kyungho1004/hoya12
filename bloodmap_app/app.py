@@ -485,6 +485,20 @@ def anc_band(anc: float) -> str:
         return "🟡 경도 호중구감소(1000~1499)"
     return "🟢 정상(≥1500)"
 
+def normalize_platelet(raw, unit):
+    from emergency_engine import number
+    n = number(raw)
+    if n is None:
+        return None, "음수 또는 숫자 형식 오류"
+    if unit == "/µL":
+        n /= 1000
+    elif unit != "×10³/µL":
+        return None, "혈소판 단위 미확인"
+    if n > 2000:
+        return None, "혈소판 단위 또는 극단값 확인 필요: 즉시 원본 검사결과 및 의료진 확인"
+    return n, None
+
+
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     from emergency_engine import sanitize_labs
     labs, input_errors = sanitize_labs(labs)
@@ -553,7 +567,12 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     if input_errors:
         reasons.extend(input_errors)
         if level.startswith("🟢"): level = "🟧 주의"
-    level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
+    try:
+        level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
+    except Exception:
+        from clinical_integration import LABELS, severity_of
+        level = LABELS[max(1, severity_of(level))]
+        reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
     return level, reasons, contrib
 
 # ---------- Preload ----------
@@ -577,7 +596,7 @@ with st.sidebar:
         st.session_state.pop("_pin_last_auth_ts", None)
         st.session_state.pop("_pin_ok", None)
         # Legacy unscoped clinical aliases must not follow a new profile.
-        for _alias in ("peds_notes", "peds_actions", "peds_explain", "onco_group", "onco_disease", "dx_disp", "recs_by_dx", "special_interpretations", "onco_disease_sel", "onco_disease_sel_candidate", "group", "dx_group", "암종", "G", "disease", "dx_disease", "진단", "D", "labs", "_labs_df", "LABS", "input_labs"):
+        for _alias in ("chemo_keys", "peds_notes", "peds_actions", "peds_explain", "onco_group", "onco_disease", "dx_disp", "recs_by_dx", "special_interpretations", "onco_disease_sel", "onco_disease_sel_candidate", "group", "dx_group", "암종", "G", "disease", "dx_disease", "진단", "D", "labs", "_labs_df", "LABS", "input_labs"):
             st.session_state.pop(_alias, None)
     st.session_state["key"] = unique_key
     pin_timeout_min = st.number_input("PIN 재인증 타임아웃(분)", min_value=5, max_value=240, value=int(st.session_state.get("_pin_to",30) or 30), key="_pin_to")
@@ -961,7 +980,8 @@ with t_home:
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
-            ("WBC", "Ca", "K", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN")}
+            ("WBC", "Ca", "K", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN", "UA", "LDH", "iCa", "Mg", "Cl", "HCO3")}
+    labs["PLT"], _ = normalize_platelet(labs.get("PLT"), st.session_state.get(wkey("plt_input_unit_v1")))
     _home_sym = {name: st.session_state.get(wkey("sym_" + widget), False)
                  for name, widget in (("hematuria", "hematuria"), ("melena", "melena"),
                  ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
@@ -1436,18 +1456,6 @@ def lab_validate(abbr: str, val, is_peds: bool):
         return f"⬆️ 기준치 초과({lo}~{hi})"
     return "정상범위"
 
-def normalize_platelet(raw, unit):
-    from emergency_engine import number
-    n = number(raw)
-    if n is None:
-        return None, "음수 또는 숫자 형식 오류"
-    if unit == "/µL":
-        n /= 1000
-    elif unit != "×10³/µL":
-        return None, "혈소판 단위 미확인"
-    if n > 2000:
-        return None, "혈소판 단위 또는 극단값 확인 필요: 즉시 원본 검사결과 및 의료진 확인"
-    return n, None
 
 with t_labs:
     st.subheader("피수치 입력 — 붙여넣기 지원 (견고)")
