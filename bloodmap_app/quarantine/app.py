@@ -1736,7 +1736,8 @@ def _aggregate_all_aes(meds, db):
                     uniq.extend(f"{label}: {v}" for v in values)
             checks = rec.get("monitor") or []
             if isinstance(checks, str): checks = [checks]
-            uniq.extend(f"모니터링: {v}" for v in checks if not any(t in str(v).lower() for t in ("bnp", "nt probnp", "nt pro bnp")))
+            from ui_results import monitoring_label_ko, _filter_monitor_items
+            uniq.extend(f"모니터링: {monitoring_label_ko(v)}" for v in _filter_monitor_items(checks))
         result[k] = uniq or ["부작용 정보 미등록 — 안전하다는 의미가 아닙니다."]
     return result
 # CHEMO
@@ -1757,23 +1758,23 @@ with t_chemo:
         s = " ".join([str(rec.get(k, "")) for k in keys])
         return (disease_name.lower() in s.lower()) if s else False
 
-    if (not recommended) and DRUG_DB and disease:
-        for k, rec in DRUG_DB.items():
-            try:
-                if _indicates(rec, disease):
-                    recommended.append(k)
-            except Exception:
-                pass
-
+    # [PATCH] Only explicit diagnosis mappings drive the default drug list.
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
 
+    _dx_context_key = wkey("chemo_dx_context")
+    if st.session_state.get(_dx_context_key) != (group, disease):
+        st.session_state.pop(wkey("chemo_show_all"), None)
+        st.session_state[_dx_context_key] = (group, disease)
     show_all = st.toggle("전체 보기(추천 외 약물 포함)", value=False, key=wkey("chemo_show_all"))
-    if show_all or not recommended:
+    if show_all:
         pool_keys = sorted(label_map.keys())
-        st.caption("현재: 전체 약물 목록에서 선택")
+        st.caption("현재: 전체 약물 목록에서 선택 (진단별 관련 약제 목록이 아님)")
     else:
         pool_keys = recommended
-        st.caption("현재: 진단 기반 추천 목록에서 선택")
+        if not pool_keys:
+            st.warning("현재 암종에 연결된 약제 정보가 없습니다. 치료제가 없다는 뜻은 아닙니다.")
+        else:
+            st.caption("현재: 진단 기반 관련 약제 목록에서 선택")
 
     # 4) DB 누락 경고 + 임시 등록
     missing = [k for k in pool_keys if k not in DRUG_DB]
@@ -1788,15 +1789,21 @@ with t_chemo:
     pool_labels = [label_map.get(k, str(k)) for k in pool_keys]
     unique_pairs = sorted(set(zip(pool_labels, pool_keys)), key=lambda x: x[0].lower())
     pool_labels_sorted = [p[0] for p in unique_pairs]
-    picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=pool_labels_sorted, key=wkey("drug_pick"))
+    # [PATCH] Reset stale selections before widget creation when diagnosis/mode changes.
+    _drug_widget_key = wkey("drug_pick")
+    _drug_context_key = wkey("drug_pick_context")
+    _drug_context = (group, disease, bool(show_all), tuple(pool_labels_sorted))
+    if st.session_state.get(_drug_context_key) != _drug_context:
+        st.session_state.pop(_drug_widget_key, None)
+        st.session_state[_drug_context_key] = _drug_context
+    # Full catalogue is opt-in; never preselect every drug in the database.
+    _drug_defaults = [] if show_all else pool_labels_sorted
+    picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}
-    picked_keys = [label_to_key.get(lbl) for lbl in picked_labels if lbl in label_to_key]
+    picked_keys = [label_to_key[lbl] for lbl in picked_labels if lbl in label_to_key]
     st.session_state["chemo_keys"] = picked_keys
-    # 자동 복구: 사용자가 전부 해제해도 빈 화면 방지
     if not picked_keys:
-        st.caption("선택된 항암제가 없어 기본값으로 복구했어요.")
-        picked_keys = [label_to_key.get(lbl) for lbl in pool_labels_sorted]
-        st.session_state["chemo_keys"] = picked_keys
+        st.caption("선택된 항암제가 없습니다.")
 
     if picked_keys:
         # 선택한 약물 DB 비어있으면 경고
@@ -1956,31 +1963,34 @@ with t_peds:
                 st.caption("※ 다음 경고 신호(혈변/검은변, 심한 복부팽만·복통, 고열, 담즙성 구토, 생후 1개월 미만, 체중감소/탈수)가 있으면 즉시 진료하세요.")
 
                 with st.expander("해열/통증 완화 (참고: 의료진 상담 후)", expanded=False):
-                    try:
-                        import peds_dose as PD
-                        # 연령(개월) 추정: 앞서 입력한 값 재사용, 없으면 24개월 가정
-                        # 가능하면 소아 변비 체크 섹션의 개월 입력 키를 먼저 참고
-                        age_guess = 24
-                        for age_key in ["peds_age_const", "peds_age_diarrhea", "peds_age_vomit"]:
-                            try:
-                                age_guess = int(st.session_state.get(wkey(age_key), age_guess))
-                                break
-                            except Exception:
-                                continue
-                        # 선택적 체중 입력
-                        weight_key = wkey("peds_w_const")
-                        weight_val = st.session_state.get(weight_key, 0.0)
-                        if not isinstance(weight_val, (int,float)) or weight_val <= 0:
-                            weight_val = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=weight_key)
-                        apap_ml, estw1 = PD.acetaminophen_ml(age_guess, weight_val if weight_val>0 else None)
-                        ibu_ml,  estw2 = PD.ibuprofen_ml(age_guess, weight_val if weight_val>0 else None)
-                        disp_w = weight_val if weight_val>0 else estw1
-                        st.caption(f"추정체중: {disp_w:.1f} kg (입력 없으면 월령 기반 추정)")
-                        st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
-                        st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
-                        st.caption("※ 금기/주의 질환에 따라 달라질 수 있으니, 반드시 의료진 지시에 따르세요.")
-                    except Exception:
-                        st.info("용량 계산 모듈이 준비되지 않았습니다.")
+                    if False:  # P0 safety hold: retain legacy code for reviewed reactivation
+                        try:
+                            import peds_dose as PD
+                            # 연령(개월) 추정: 앞서 입력한 값 재사용, 없으면 24개월 가정
+                            # 가능하면 소아 변비 체크 섹션의 개월 입력 키를 먼저 참고
+                            age_guess = 24
+                            for age_key in ["peds_age_const", "peds_age_diarrhea", "peds_age_vomit"]:
+                                try:
+                                    age_guess = int(st.session_state.get(wkey(age_key), age_guess))
+                                    break
+                                except Exception:
+                                    continue
+                            # 선택적 체중 입력
+                            weight_key = wkey("peds_w_const")
+                            weight_val = st.session_state.get(weight_key, 0.0)
+                            if not isinstance(weight_val, (int,float)) or weight_val <= 0:
+                                weight_val = st.number_input("체중(kg, 선택)", min_value=0.0, max_value=80.0, value=0.0, step=0.5, key=weight_key)
+                            apap_ml, estw1 = PD.acetaminophen_ml(age_guess, weight_val if weight_val>0 else None)
+                            ibu_ml,  estw2 = PD.ibuprofen_ml(age_guess, weight_val if weight_val>0 else None)
+                            disp_w = weight_val if weight_val>0 else estw1
+                            st.caption(f"추정체중: {disp_w:.1f} kg (입력 없으면 월령 기반 추정)")
+                            st.write(f"- 아세트아미노펜 시럽(160mg/5mL): **{apap_ml} mL** (6~8시간 간격)")
+                            st.write(f"- 이부프로펜 시럽(100mg/5mL): **{ibu_ml} mL** (8시간 간격)")
+                            st.caption("※ 금기/주의 질환에 따라 달라질 수 있으니, 반드시 의료진 지시에 따르세요.")
+                        except Exception:
+                            st.info("용량 계산 모듈이 준비되지 않았습니다.")
+                    else:
+                        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
     # 추가: 가래/쌕쌕거림(천명)
     g1, g2 = st.columns(2)
     with g1:
@@ -2159,59 +2169,62 @@ with t_peds:
     default_wt = _safe_float(prev_wt, 0.0)
     wt = st.number_input("체중(kg)", min_value=0.0, max_value=200.0, value=default_wt, step=0.1, key=wkey("wt_peds_num"))
     st.session_state[wkey("wt_peds")] = wt
-    try:
-        ap_ml_1, ap_ml_max = acetaminophen_ml(wt)
-        ib_ml_1, ib_ml_max = ibuprofen_ml(wt)
-    except Exception:
-        ap_ml_1, ap_ml_max, ib_ml_1, ib_ml_max = (0.0, 0.0, 0.0, 0.0)
-    colA, colB = st.columns(2)
-    with colA:
-        st.write(f"아세트아미노펜 1회 권장량: **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL)")
-    with colB:
-        st.write(f"이부프로펜 1회 권장량: **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL)")
-    st.caption("쿨다운: APAP ≥4h, IBU ≥6h. 중복 복용 주의.")
+    if False:  # P0 safety hold: retain legacy code for reviewed reactivation
+        try:
+            ap_ml_1, ap_ml_max = acetaminophen_ml(wt)
+            ib_ml_1, ib_ml_max = ibuprofen_ml(wt)
+        except Exception:
+            ap_ml_1, ap_ml_max, ib_ml_1, ib_ml_max = (0.0, 0.0, 0.0, 0.0)
+        colA, colB = st.columns(2)
+        with colA:
+            st.write(f"아세트아미노펜 1회 권장량: **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL)")
+        with colB:
+            st.write(f"이부프로펜 1회 권장량: **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL)")
+        st.caption("쿨다운: APAP ≥4h, IBU ≥6h. 중복 복용 주의.")
 
 
-    # 3) 해열제 스케줄러 (KST·간격검증)
-    st.markdown("#### 해열제 스케줄(KST, 간격 자동검증)")
-    KST_TZ = _dt.timezone(_dt.timedelta(hours=9))
-    apap_min_h = 4
-    ibu_min_h = 6
-    start = st.time_input("시작시간(한국시간)", value=_dt.datetime.now(tz=KST_TZ).time(), key=wkey("peds_sched_start_kst"))
-    horizon_h = st.slider("표시 시간(시간 단위)", min_value=6, max_value=24, value=12, step=1, key=wkey("peds_sched_horizon"))
-    try:
-        base = _dt.datetime.combine(_dt.datetime.now(tz=KST_TZ).date(), start)
-        plan = []
-        last_apap = None
-        last_ibu = None
-        cur = base
-        cur_drug = "APAP"
-        end_dt = base + _dt.timedelta(hours=horizon_h)
-        step = _dt.timedelta(minutes=30)
-        while cur <= end_dt:
-            can_apap = last_apap is None or (cur - last_apap).total_seconds() >= apap_min_h * 3600
-            can_ibu  = last_ibu  is None or (cur - last_ibu ).total_seconds() >= ibu_min_h  * 3600
-            if cur_drug == "APAP" and can_apap:
-                plan.append(("APAP", cur))
-                last_apap = cur
-                cur_drug = "IBU"
-                cur += _dt.timedelta(hours=3)
-                continue
-            if cur_drug == "IBU" and can_ibu:
-                plan.append(("IBU", cur))
-                last_ibu = cur
-                cur_drug = "APAP"
-                cur += _dt.timedelta(hours=3)
-                continue
-            cur += step
-        st.caption("기준: APAP ≥ 4시간, IBU ≥ 6시간 (KST 기준)")
-        if plan:
-            for drug, t in plan:
-                st.write(f"- {drug} @ {t.strftime('%m/%d %H:%M')} (KST)")
-        else:
-            st.info("표시할 일정이 없습니다. 시작시간/표시시간을 조정해 보세요.")
-    except Exception:
-        st.info("시간 형식을 확인하세요.")
+        # 3) 해열제 스케줄러 (KST·간격검증)
+        st.markdown("#### 해열제 스케줄(KST, 간격 자동검증)")
+        KST_TZ = _dt.timezone(_dt.timedelta(hours=9))
+        apap_min_h = 4
+        ibu_min_h = 6
+        start = st.time_input("시작시간(한국시간)", value=_dt.datetime.now(tz=KST_TZ).time(), key=wkey("peds_sched_start_kst"))
+        horizon_h = st.slider("표시 시간(시간 단위)", min_value=6, max_value=24, value=12, step=1, key=wkey("peds_sched_horizon"))
+        try:
+            base = _dt.datetime.combine(_dt.datetime.now(tz=KST_TZ).date(), start)
+            plan = []
+            last_apap = None
+            last_ibu = None
+            cur = base
+            cur_drug = "APAP"
+            end_dt = base + _dt.timedelta(hours=horizon_h)
+            step = _dt.timedelta(minutes=30)
+            while cur <= end_dt:
+                can_apap = last_apap is None or (cur - last_apap).total_seconds() >= apap_min_h * 3600
+                can_ibu  = last_ibu  is None or (cur - last_ibu ).total_seconds() >= ibu_min_h  * 3600
+                if cur_drug == "APAP" and can_apap:
+                    plan.append(("APAP", cur))
+                    last_apap = cur
+                    cur_drug = "IBU"
+                    cur += _dt.timedelta(hours=3)
+                    continue
+                if cur_drug == "IBU" and can_ibu:
+                    plan.append(("IBU", cur))
+                    last_ibu = cur
+                    cur_drug = "APAP"
+                    cur += _dt.timedelta(hours=3)
+                    continue
+                cur += step
+            st.caption("기준: APAP ≥ 4시간, IBU ≥ 6시간 (KST 기준)")
+            if plan:
+                for drug, t in plan:
+                    st.write(f"- {drug} @ {t.strftime('%m/%d %H:%M')} (KST)")
+            else:
+                st.info("표시할 일정이 없습니다. 시작시간/표시시간을 조정해 보세요.")
+        except Exception:
+            st.info("시간 형식을 확인하세요.")
+    else:
+        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
     st.markdown("---")
     st.subheader("보호자 체크리스트")
 
@@ -2256,13 +2269,16 @@ with st.expander("🤢 구토 체크", expanded=False):
 
 # --- 해열제 ---
 with st.expander("🌡️ 해열제 가이드/계산", expanded=False):
-    try:
-        ap_ml_1, ap_ml_max = acetaminophen_ml(st.session_state.get(wkey("wt_peds"), 0.0))
-        ib_ml_1, ib_ml_max = ibuprofen_ml(st.session_state.get(wkey("wt_peds"), 0.0))
-    except Exception:
-        ap_ml_1 = ap_ml_max = ib_ml_1 = ib_ml_max = 0.0
-    st.write(f"- 아세트아미노펜(160mg/5mL): **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL) — 최소 간격 **4h**")
-    st.write(f"- 이부프로펜(100mg/5mL): **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL) — 최소 간격 **6h**")
+    if False:  # P0 safety hold: retain legacy code for reviewed reactivation
+        try:
+            ap_ml_1, ap_ml_max = acetaminophen_ml(st.session_state.get(wkey("wt_peds"), 0.0))
+            ib_ml_1, ib_ml_max = ibuprofen_ml(st.session_state.get(wkey("wt_peds"), 0.0))
+        except Exception:
+            ap_ml_1 = ap_ml_max = ib_ml_1 = ib_ml_max = 0.0
+        st.write(f"- 아세트아미노펜(160mg/5mL): **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL) — 최소 간격 **4h**")
+        st.write(f"- 이부프로펜(100mg/5mL): **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL) — 최소 간격 **6h**")
+    else:
+        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
     
 # --- P1-2: Antipyretic schedule chain (.ics + care hint) ---
 import datetime as _dt
@@ -2314,46 +2330,50 @@ def _make_ics(title:str, start: _dt.datetime, minutes:int=0, description:str="")
     ]
     return "\n".join(lines)
 
-kst = _dt.datetime.now(_ZoneInfo("Asia/Seoul"))
-col1, col2 = st.columns(2)
-with col1:
-    ap_given = st.number_input("APAP 실제 투여량(mL)", min_value=0.0, step=0.5, value=float(f"{ap_ml_1:.1f}"), key=wkey("apap_given"))
-    if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics")):
-        next_time = kst + _dt.timedelta(hours=4)
-        ics_text = _make_ics("다음 해열제(APAP) 복용 가능", next_time, 0, "APAP 최소 간격 4시간 (KST).")
-        base = _preferred_writable_base()
-        fname = f"next_APAP_{kst.strftime('%Y%m%d_%H%M%S')}.ics"
-        ics_path = os.path.join(base, fname)
-        try:
-            with open(ics_path, "w", encoding="utf-8") as f:
-                f.write(ics_text)
-        except Exception as _e:
-            st.warning(f"쓰기 권한 문제로 임시 다운로드만 제공합니다. ({type(_e).__name__})")
-        st.success(f"다음 APAP 가능 시각: {next_time.strftime('%Y-%m-%d %H:%M')} (KST)")
-        st.download_button("📅 .ics 내보내기 (APAP)", data=ics_text, file_name=fname, mime="text/calendar", key=wkey("apap_ics_dl"))
-        st.session_state[wkey("apap_ml_24h")] = st.session_state.get(wkey("apap_ml_24h"), 0.0) + float(ap_given)
-with col2:
-    ib_given = st.number_input("IBU 실제 투여량(mL)", min_value=0.0, step=0.5, value=float(f"{ib_ml_1:.1f}"), key=wkey("ibu_given"))
-    if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics")):
-        next_time = kst + _dt.timedelta(hours=6)
-        ics_text = _make_ics("다음 해열제(IBU) 복용 가능", next_time, 0, "IBU 최소 간격 6시간 (KST).")
-        base = _preferred_writable_base()
-        fname = f"next_IBU_{kst.strftime('%Y%m%d_%H%M%S')}.ics"
-        ics_path = os.path.join(base, fname)
-        try:
-            with open(ics_path, "w", encoding="utf-8") as f:
-                f.write(ics_text)
-        except Exception as _e:
-            st.warning(f"쓰기 권한 문제로 임시 다운로드만 제공합니다. ({type(_e).__name__})")
-        st.success(f"다음 IBU 가능 시각: {next_time.strftime('%Y-%m-%d %H:%M')} (KST)")
-        st.download_button("📅 .ics 내보내기 (IBU)", data=ics_text, file_name=fname, mime="text/calendar", key=wkey("ibu_ics_dl"))
-        st.session_state[wkey("ibu_ml_24h")] = st.session_state.get(wkey("ibu_ml_24h"), 0.0) + float(ib_given)
+if False:  # P0 safety hold: retain legacy code for reviewed reactivation
+    kst = _dt.datetime.now(_ZoneInfo("Asia/Seoul"))
+    col1, col2 = st.columns(2)
+    with col1:
+        ap_given = st.number_input("APAP 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("apap_given"))
+        if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics")):
+            next_time = kst + _dt.timedelta(hours=4)
+            ics_text = _make_ics("다음 해열제(APAP) 복용 가능", next_time, 0, "APAP 최소 간격 4시간 (KST).")
+            base = _preferred_writable_base()
+            fname = f"next_APAP_{kst.strftime('%Y%m%d_%H%M%S')}.ics"
+            ics_path = os.path.join(base, fname)
+            try:
+                with open(ics_path, "w", encoding="utf-8") as f:
+                    f.write(ics_text)
+            except Exception as _e:
+                st.warning(f"쓰기 권한 문제로 임시 다운로드만 제공합니다. ({type(_e).__name__})")
+            st.success(f"다음 APAP 가능 시각: {next_time.strftime('%Y-%m-%d %H:%M')} (KST)")
+            st.download_button("📅 .ics 내보내기 (APAP)", data=ics_text, file_name=fname, mime="text/calendar", key=wkey("apap_ics_dl"))
+            st.session_state[wkey("apap_ml_24h")] = st.session_state.get(wkey("apap_ml_24h"), 0.0) + float(ap_given)
+    with col2:
+        ib_given = st.number_input("IBU 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("ibu_given"))
+        if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics")):
+            next_time = kst + _dt.timedelta(hours=6)
+            ics_text = _make_ics("다음 해열제(IBU) 복용 가능", next_time, 0, "IBU 최소 간격 6시간 (KST).")
+            base = _preferred_writable_base()
+            fname = f"next_IBU_{kst.strftime('%Y%m%d_%H%M%S')}.ics"
+            ics_path = os.path.join(base, fname)
+            try:
+                with open(ics_path, "w", encoding="utf-8") as f:
+                    f.write(ics_text)
+            except Exception as _e:
+                st.warning(f"쓰기 권한 문제로 임시 다운로드만 제공합니다. ({type(_e).__name__})")
+            st.success(f"다음 IBU 가능 시각: {next_time.strftime('%Y-%m-%d %H:%M')} (KST)")
+            st.download_button("📅 .ics 내보내기 (IBU)", data=ics_text, file_name=fname, mime="text/calendar", key=wkey("ibu_ics_dl"))
+            st.session_state[wkey("ibu_ml_24h")] = st.session_state.get(wkey("ibu_ml_24h"), 0.0) + float(ib_given)
 
-# 24h 총량 소프트 배너(실제 하드 가드레일과 충돌 없이 알림만)
-ap24 = st.session_state.get(wkey("apap_ml_24h"), 0.0)
-ib24 = st.session_state.get(wkey("ibu_ml_24h"), 0.0)
-if ap24 > 0 or ib24 > 0:
-    st.caption(f"24시간 누적(세션 기준): APAP {ap24:.1f} mL / IBU {ib24:.1f} mL")
+    # 24h 총량 소프트 배너(실제 하드 가드레일과 충돌 없이 알림만)
+    ap24 = st.session_state.get(wkey("apap_ml_24h"), 0.0)
+    ib24 = st.session_state.get(wkey("ibu_ml_24h"), 0.0)
+    if ap24 > 0 or ib24 > 0:
+        st.caption(f"24시간 누적(세션 기준): APAP {ap24:.1f} mL / IBU {ib24:.1f} mL")
+else:
+    st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+
 # --- /P1-2 ---
 st.caption("※ 금기/주의 질환은 반드시 의료진 지시를 따르세요. 중복 복용 주의.")
 
