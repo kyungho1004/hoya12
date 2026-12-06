@@ -65,13 +65,15 @@ def _add_favorite(sec_id):
     st.session_state[key + ":widget"] = selected
 
 
-def critical_inputs():
+def critical_inputs(raw=False):
     prefix = str(st.session_state.get("key", "guest#PIN")) + ":dic:"
     result = {}
-    for group, keys in (("coag", ("inr","aptt","fib","dd","pt","control","uln","unit","category","context")), ("lactate", ("lactate",)), ("inflammation", ("pct",))):
+    for group, keys in (("coag", ("inr","aptt","fib","dd","pt","control","uln","unit","category","context","reference_confirm")), ("lactate", ("lactate",)), ("inflammation", ("pct",))):
         if group in _selected_groups():
             result.update({k: st.session_state.get(prefix+k) for k in keys})
-    return result
+    if raw: return result
+    from emergency_engine import validate_coag_inputs
+    return validate_coag_inputs(result)[0]
 
 
 def special_tests_ui() -> List[str]:
@@ -80,6 +82,7 @@ def special_tests_ui() -> List[str]:
     raw_results: List[str] = []
 
     def _record_input(label, **kwargs):
+        kwargs.setdefault("key", prefix+"input:"+label)
         raw = st.text_input(label, **kwargs)
         if str(raw).strip():
             value = _num(raw)
@@ -87,6 +90,8 @@ def special_tests_ui() -> List[str]:
                 st.warning(f"{label}: 0 이상의 숫자를 입력하세요.")
                 raw_results.append(f"입력 오류: {label} — 재확인 필요")
                 return ""
+            if kwargs.get("key") in (prefix+"pt", prefix+"control", prefix+"uln"):
+                return raw
             raw_results.append(f"검사값: {label}: {value:g}")
         return raw
 
@@ -126,11 +131,11 @@ def special_tests_ui() -> List[str]:
             if sec_id == "urine":
                 st.markdown("**요시험지/현미경 (Dipstick / Microscopy)**")
                 row1 = st.columns(6)
-                with row1[0]: alb = st.selectbox("Albumin (알부민뇨)", ["미확인","없음","+","++","+++"], index=0)
-                with row1[1]: hem = st.selectbox("Hematuria/Blood (혈뇨/잠혈)", ["미확인","없음","+","++","+++"], index=0)
-                with row1[2]: glu = st.selectbox("Glucose (요당)", ["미확인","없음","+","++","+++"], index=0)
-                with row1[3]: nit = st.selectbox("Nitrite (아질산염)", ["미확인","없음","+","++","+++"], index=0)
-                with row1[4]: leu = st.selectbox("Leukocyte esterase (백혈구 에스테라제)", ["미확인","없음","+","++","+++"], index=0)
+                with row1[0]: alb = st.selectbox("Albumin (알부민뇨)", ["미확인","없음","+","++","+++"], index=0, key=prefix+"qual:Albumin (알부민뇨)")
+                with row1[1]: hem = st.selectbox("Hematuria/Blood (혈뇨/잠혈)", ["미확인","없음","+","++","+++"], index=0, key=prefix+"qual:Hematuria/Blood (혈뇨/잠혈)")
+                with row1[2]: glu = st.selectbox("Glucose (요당)", ["미확인","없음","+","++","+++"], index=0, key=prefix+"qual:Glucose (요당)")
+                with row1[3]: nit = st.selectbox("Nitrite (아질산염)", ["미확인","없음","+","++","+++"], index=0, key=prefix+"qual:Nitrite (아질산염)")
+                with row1[4]: leu = st.selectbox("Leukocyte esterase (백혈구 에스테라제)", ["미확인","없음","+","++","+++"], index=0, key=prefix+"qual:Leukocyte esterase (백혈구 에스테라제)")
                 with row1[5]: sg  = _record_input("Specific gravity (요비중)", placeholder="예: 1.015")
 
                 row2 = st.columns(4)
@@ -296,11 +301,13 @@ def special_tests_ui() -> List[str]:
                 _record_input("PT 실측 (sec)", key=prefix+"pt")
                 _record_input("PT 정상 대조 (sec)", key=prefix+"control")
                 _record_input("D-dimer 검사실 상한 (µg/mL, 동일 단위)", key=prefix+"uln")
-                from emergency_engine import number
-                for field, label in (("pt","PT 실측"),("control","PT 대조"),("uln","D-dimer 상한")):
-                    raw = st.session_state.get(prefix+field)
-                    if raw is not None and str(raw).strip() and (number(raw) is None or number(raw) <= 0):
-                        _emit(lines, "warn", label+" 입력 오류: 양수 필요; 해당 계산 제외")
+                st.checkbox("특이한 검사실 대조값/상한값을 원본과 대조 확인", key=prefix+"reference_confirm")
+                from emergency_engine import validate_coag_inputs, number
+                clean, errors = validate_coag_inputs(critical_inputs(raw=True))
+                for error in errors: _emit(lines, "warn", error)
+                for field, label in (("pt","PT 실측 (sec)"),("control","PT 정상 대조 (sec)"),("uln","D-dimer 검사실 상한 (µg/mL, 동일 단위)")):
+                    n = number(clean.get(field))
+                    if n is not None: raw_results.append(f"검사값: {label}: {n:g}")
                 st.selectbox("D-dimer 단위", ["미확인", "FEU", "DDU"], key=prefix+"unit")
                 if dd is not None: raw_results.append("D-dimer 단위: " + str(st.session_state.get(prefix+"unit", "미확인")))
                 st.selectbox("검사실 fibrin marker 상승 분류", ["미확인", "none", "moderate", "strong"], key=prefix+"category", format_func=lambda x: {"none":"상승 없음","moderate":"중등도 상승","strong":"현저 상승"}.get(x,x))
@@ -310,7 +317,7 @@ def special_tests_ui() -> List[str]:
                 if fib is not None and fib < 150: _emit(lines, "risk", f"Fibrinogen {fib} < 150 → 소모/간기능 저하")
                 if dd is not None:
                     from emergency_engine import number
-                    limit = number(st.session_state.get(prefix+"uln"))
+                    limit = number(clean.get("uln"))
                     if limit and st.session_state.get(prefix+"unit") in ("FEU","DDU"):
                         if dd > limit: _emit(lines, "warn", f"D-dimer {dd} > 검사실 상한 {limit} → 혈전/염증 반응 가능")
                     else: _emit(lines, None, "D-dimer 단위/검사실 상한 미확인: 상승 정도 판정 제한")

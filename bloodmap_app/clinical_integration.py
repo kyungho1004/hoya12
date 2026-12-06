@@ -144,7 +144,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if flags: raise_to(2, ['Hard Stop: '+f for f in flags])
     def special():
         from special_tests import critical_inputs
-        return critical_inputs()
+        return critical_inputs(raw=True)
     critical = run('특수검사 입력', special, {})
     def coag():
         from emergency_engine import coagulation_screen
@@ -177,11 +177,9 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     raise_to(es, en)
     for note in renal.get('notes', []):
         if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
-    from emergency_engine import number
-    for field, label in (('pt','PT 실측'),('control','PT 대조'),('uln','D-dimer 상한')):
-        raw = critical.get(field)
-        if raw is not None and str(raw).strip() and (number(raw) is None or number(raw) <= 0):
-            raise_to(1, [label+' 입력 오류: 양수 필요; 해당 계산 제외'])
+    from emergency_engine import validate_coag_inputs
+    _, coag_errors = validate_coag_inputs(critical)
+    if coag_errors: raise_to(1, coag_errors)
     def electrolytes():
         from alerts import _calc_banners
         return _calc_banners(labs)

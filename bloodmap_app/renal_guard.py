@@ -51,7 +51,8 @@ def evaluate(p, age, cr):
             else: bw=None
     if w and h and not 5 <= w/(h/100)**2 <= 100:
         notes.append("체중/신장 조합 재확인 필요: BMI 입력 검증 범위 밖; 관련 계산 제외")
-        w=h=None
+        h=None
+        notes.append("신장 관련 계산 보류; 독립적으로 입력된 체중은 유지하며 실측값 재확인 필요")
     if age is not None and age>=1 and p.get("same_interval"):
         if c and b and dt and dt<=168:
             assessed=True; ratio=c/b

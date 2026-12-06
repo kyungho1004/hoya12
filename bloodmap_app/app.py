@@ -576,6 +576,9 @@ with st.sidebar:
     if st.session_state.get("key") != unique_key:
         st.session_state.pop("_pin_last_auth_ts", None)
         st.session_state.pop("_pin_ok", None)
+        # Legacy unscoped clinical aliases must not follow a new profile.
+        for _alias in ("peds_notes", "peds_actions", "peds_explain", "onco_group", "onco_disease", "dx_disp", "recs_by_dx", "special_interpretations", "onco_disease_sel", "onco_disease_sel_candidate", "group", "dx_group", "암종", "G", "disease", "dx_disease", "진단", "D", "labs", "_labs_df", "LABS", "input_labs"):
+            st.session_state.pop(_alias, None)
     st.session_state["key"] = unique_key
     pin_timeout_min = st.number_input("PIN 재인증 타임아웃(분)", min_value=5, max_value=240, value=int(st.session_state.get("_pin_to",30) or 30), key="_pin_to")
     last_auth = st.session_state.get("_pin_last_auth_ts")

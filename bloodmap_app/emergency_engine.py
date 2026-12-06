@@ -105,9 +105,25 @@ def assess_pediatric(*, fever, max_temp, anc=None, age_years=None, oncology=None
     return "⚪", "평가 제한: 입력된 정보만으로 안전 여부를 판단할 수 없습니다.", []
 
 
+def validate_coag_inputs(special):
+    """Input plausibility checks, not laboratory reference intervals."""
+    clean = dict(special or {})
+    errors = []
+    for key, label in (("pt", "PT 실측"), ("control", "PT 대조"), ("uln", "D-dimer 상한")):
+        raw = clean.get(key)
+        if raw is None or not str(raw).strip(): continue
+        n = number(raw)
+        invalid = n is None or n <= 0 or (key in ("pt", "control") and n < 1)
+        unusual = n is not None and ((key == "control" and not 5 <= n <= 30) or (key == "uln" and not 0.05 <= n <= 5))
+        if invalid or (unusual and clean.get("reference_confirm") is not True):
+            errors.append(label + " 입력 재확인: 단위/검사실 기준 확인 전 계산 제외")
+            clean[key] = None
+    return clean, errors
+
+
 def coagulation_screen(labs, special):
     """Conservative screening only; PLT in 10^3/uL, fibrinogen mg/dL."""
-    special = special or {}
+    special, _ = validate_coag_inputs(special)
     p = number((labs or {}).get('PLT'))
     i,a,f,d,pt,control,uln,lc = [number(special.get(k)) for k in ('inr','aptt','fib','dd','pt','control','uln','lactate')]
     # Zero is not a valid clotting time or laboratory upper limit.
