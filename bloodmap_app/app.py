@@ -3322,7 +3322,7 @@ def render_feedback_admin() -> None:
         admin_pw = st.secrets.get("ADMIN_PASS", "")
     except Exception:
         admin_pw = ""
-    if not isinstance(admin_pw, str) or not admin_pw.strip() or admin_pw == "9047":
+    if not isinstance(admin_pw, str) or not admin_pw.strip():
         admin_pw = ""
     if admin_pw and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8")):
         if os.path.exists(_FEEDBACK_CSV):
