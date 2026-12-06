@@ -612,13 +612,6 @@ with st.sidebar:
         st.warning("PIN 재인증 필요(기능 사용은 가능). 숫자 4~8자리 입력 후 [PIN 인증]을 눌러 주세요.")
     else:
         st.caption(f"PIN 인증됨 · 유효 시간 남음 ≈ {int(pin_timeout_min)}분")
-    st.subheader("활력징후")
-    temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="36.8")
-    hr = st.text_input("심박수(bpm)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="0")
-
-    from bloodmap_vital_p0 import render_vitals
-    render_vitals(st,wkey)
-
     st.subheader("연령/모드")
     age_years = st.number_input(
         "나이(년)",
@@ -860,14 +853,27 @@ def build_peds_notes(
     return "\\n".join(lines)
 
 # ---------- Tabs ----------
-tab_labels = ["🏠 홈", "👶 소아 증상", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
+tab_labels = ["🏠 홈", "👶 소아 증상", "🩺 활력징후", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
 # [PATCH] Native tab state, where supported; never force navigation from hidden tabs.
 import inspect as _tab_inspect
 _tab_params = _tab_inspect.signature(st.tabs).parameters
 _tab_kwargs = {}
 if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
-t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
+t_home, t_peds, t_vitals, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
+
+with t_vitals:
+    st.subheader("활력징후")
+    st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 119 신고가 우선입니다.")
+    _vital_top = st.columns(2)
+    with _vital_top[0]:
+        temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
+    with _vital_top[1]:
+        hr = st.text_input("심박수 (회/분)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="예: 80", help="혈압계 또는 산소포화도 측정기의 맥박 숫자(PR)를 입력하거나, 안정 상태에서 1분간 맥박을 세세요.")
+
+    from bloodmap_vital_p0 import render_vitals
+    render_vitals(st,wkey)
+
 
 # [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
 with t_home:
@@ -3448,6 +3454,7 @@ def _select_tab_by_label(label: str):
 _label_by_route = {
     "home": "🏠 홈",
     "peds": "👶 소아 증상",
+    "vitals": "🩺 활력징후",
     "dx": "🧬 암 선택",
     "chemo": "💊 항암제(진단 기반)",
     "labs": "🧪 피수치 입력",

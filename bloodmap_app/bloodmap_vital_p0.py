@@ -29,15 +29,28 @@ def vital_inputs(st, wkey):
             ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d")}
 
 def render_vitals(st,wkey):
-    for k,label in VITAL_FIELDS:
-        st.text_input(label,key=wkey("vital_"+k))
-    st.selectbox("산소 공급",["미확인","실내공기","산소 공급 중"],key=wkey("vital_oxygen"))
-    st.selectbox("의식 상태(AVPU)",["미확인","A","V","P","U"],key=wkey("vital_avpu"))
-    st.checkbox("신생아인 경우 만삭 출생 확인",key=wkey("vital_term"))
-    with st.expander("소아 혈압 참고치 (의료진 확인)"):
+    fields = (
+        ("sbp", "수축기 혈압 (위 숫자, mmHg)", "예: 120", "혈압계의 SYS 또는 위 숫자. 안정 상태에서 적절한 크기의 커프로 측정하세요."),
+        ("dbp", "이완기 혈압 (아래 숫자, mmHg)", "예: 80", "혈압계의 DIA 또는 아래 숫자."),
+        ("spo2", "혈중 산소포화도 (SpO₂, %)", "예: 98", "산소포화도 측정기의 SpO₂ 숫자. 손을 따뜻하게 하고 움직이지 않은 상태에서 안정된 값을 확인하세요."),
+        ("rr", "호흡수 (회/분)", "예: 18", "안정 상태에서 가슴이나 배가 올라왔다 내려오는 것을 한 번으로 세어 1분간 측정하세요."),
+    )
+    left, right = st.columns(2)
+    for col, group in ((left, fields[:2]), (right, fields[2:])):
+        with col:
+            for k,label,example,help_text in group:
+                st.text_input(label,key=wkey("vital_"+k),placeholder=example,help=help_text)
+    st.selectbox("현재 산소 공급 여부",["미확인","실내공기","산소 공급 중"],key=wkey("vital_oxygen"),help="산소 치료를 받지 않고 있다면 실내공기를 선택하세요. 처방된 산소를 임의로 중단하지 마세요.")
+    avpu_labels = {"미확인":"미확인 / 잘 모르겠음", "A":"A — 깨어 있고 평소처럼 반응함", "V":"V — 불러야 반응함", "P":"P — 의료진 확인: 통증에만 반응함", "U":"U — 반응 없음"}
+    st.selectbox("의식 및 반응 상태 (AVPU)",list(avpu_labels),key=wkey("vital_avpu"),format_func=avpu_labels.__getitem__,help="통증 자극을 직접 시행하지 마세요. 새로 발생한 의식 저하나 반응 없음은 즉시 119에 연락하세요.")
+    with st.expander("추가 관류 평가 (CRT, 선택)"):
+        st.text_input("손톱 색이 돌아오는 시간 (CRT, 초)",key=wkey("vital_crt"),placeholder="예: 1.5",help="따뜻한 환경에서 손톱을 약 5초간 눌렀다가 떼고 원래 색으로 돌아오는 시간을 측정하세요. 확인하기 어렵다면 빈칸으로 두세요.")
+        st.caption("추위, 조명, 매니큐어 등에 영향을 받습니다. 정상처럼 보여도 쇼크를 배제할 수 없습니다.")
+    with st.expander("신생아·소아 전문 참고치 (선택)"):
+        st.checkbox("신생아인 경우 만삭 출생 확인",key=wkey("vital_term"))
         st.text_input("연령·성별·신장별 SBP 95백분위(mmHg)",key=wkey("vital_bp95s"))
         st.text_input("연령·성별·신장별 DBP 95백분위(mmHg)",key=wkey("vital_bp95d"))
-        st.caption("1–12세: 확인된 참고치만 입력. 미입력 시 AAP 간이 선별만 적용.")
+        st.caption("1–12세: 의료진이 확인한 참고치만 입력. 미입력 시 AAP 간이 선별만 적용.")
 
 def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, fn=False):
     v=v or {}; symptoms=symptoms or {}; notes=[]; missing=[]; severity=0; vals={}
