@@ -1642,11 +1642,11 @@ with t_dx:
     if _dx_note:
         st.info(_dx_note)
     if any(recs.values()):
-        st.markdown("**관련 약제 정보 (검토용)**")
-        for cat, arr in recs.items():
-            if not arr:
-                continue
-            st.write(f"- {cat}: " + ", ".join(arr))
+        with st.expander("관련 약제 정보 (검토용, 선택)", expanded=False):
+            for cat, arr in recs.items():
+                if not arr:
+                    continue
+                st.write(f"- {cat}: " + ", ".join(arr))
     st.session_state["recs_by_dx"] = recs
 
 # ---------- Chemo helpers ----------
@@ -1833,14 +1833,14 @@ with t_chemo:
     unique_pairs = sorted(set(zip(pool_labels, pool_keys)), key=lambda x: x[0].lower())
     pool_labels_sorted = [p[0] for p in unique_pairs]
     # [PATCH] Reset stale selections before widget creation when diagnosis/mode changes.
-    _drug_widget_key = wkey("drug_pick")
+    _drug_widget_key = wkey("drug_pick_manual_v1")
     _drug_context_key = wkey("drug_pick_context")
     _drug_context = (group, disease, bool(show_all), tuple(pool_labels_sorted))
     if st.session_state.get(_drug_context_key) != _drug_context:
         st.session_state.pop(_drug_widget_key, None)
         st.session_state[_drug_context_key] = _drug_context
-    # Full catalogue is opt-in; never preselect every drug in the database.
-    _drug_defaults = [] if show_all else pool_labels_sorted
+    # All medication selections are explicit; diagnosis mappings are lookup options only.
+    _drug_defaults = []
     picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}
     picked_keys = [label_to_key[lbl] for lbl in picked_labels if lbl in label_to_key]
@@ -2033,7 +2033,7 @@ with t_peds:
                         except Exception:
                             st.info("용량 계산 모듈이 준비되지 않았습니다.")
                     else:
-                        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+                        __import__('antipyretic_guard').render_interval_reference(st)
     # 추가: 가래/쌕쌕거림(천명)
     g1, g2 = st.columns(2)
     with g1:
@@ -2220,11 +2220,12 @@ with t_peds:
 
 
     st.markdown("---")
-    st.subheader("해열제 계산기")
+    st.subheader("해열제 복용 간격 및 처방 검토")
     prev_wt = st.session_state.get(wkey("wt_peds"), 0.0)
     default_wt = _safe_float(prev_wt, 0.0)
     from renal_guard import positive
-    from antipyretic_guard import render_review
+    from antipyretic_guard import render_review, render_interval_clock
+    render_interval_clock(st,wkey)
     wt = positive(renal_profile(st,wkey).get("weight"))
     st.caption(f"공통 프로필 실측 체중: {wt:g} kg" if wt else "실측 체중 미입력 — 사이드바에서 입력")
     if wt and renal_profile(st,wkey).get("age_confirm") and 0 <= st.session_state.get(wkey("age_years"),0)<18:
@@ -2285,7 +2286,7 @@ with t_peds:
         except Exception:
             st.info("시간 형식을 확인하세요.")
     else:
-        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+        st.caption("자동 용량 계산 및 교차복용 일정은 제공하지 않습니다.")
     st.markdown("---")
     st.subheader("보호자 체크리스트")
 
@@ -2341,7 +2342,7 @@ with t_peds:
             st.write(f"- 아세트아미노펜(160mg/5mL): **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL) — 최소 간격 **4h**")
             st.write(f"- 이부프로펜(100mg/5mL): **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL) — 최소 간격 **6h**")
         else:
-            st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+            __import__('antipyretic_guard').render_interval_reference(st)
     
     # --- P1-2: Antipyretic schedule chain (.ics + care hint) ---
     import datetime as _dt
@@ -2435,7 +2436,7 @@ with t_peds:
         if ap24 > 0 or ib24 > 0:
             st.caption(f"24시간 누적(세션 기준): APAP {ap24:.1f} mL / IBU {ib24:.1f} mL")
     else:
-        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+        __import__('antipyretic_guard').render_interval_reference(st)
 
     # --- /P1-2 ---
     st.caption("※ 금기/주의 질환은 반드시 의료진 지시를 따르세요. 중복 복용 주의.")

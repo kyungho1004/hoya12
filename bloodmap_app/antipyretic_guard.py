@@ -34,3 +34,50 @@ def render_review(st,wkey,weight):
                 if flags: st.error(' / '.join(flags)+' — 투약 전 의료진 확인')
                 else: st.info('입력값에서 설정된 검토 상한 초과 미검출. 투약 가능 판정이 아닙니다.')
             except ValueError: st.warning('입력값 확인 필요')
+
+
+# P0: informational interval clock, independent of dose calculation.
+from datetime import datetime, timedelta, timezone
+KST = timezone(timedelta(hours=9))
+
+def interval_end(drug, last, now, prescribed_hours=None):
+    if drug not in ('APAP', 'IBU'):
+        raise ValueError('Unknown drug')
+    if last.tzinfo is None or now.tzinfo is None or last > now:
+        raise ValueError('Invalid last dose time')
+    minimum = 4 if drug == 'APAP' else 6
+    if prescribed_hours is not None:
+        if not math.isfinite(prescribed_hours) or prescribed_hours < minimum or prescribed_hours > 48:
+            raise ValueError('Invalid prescribed interval')
+        minimum = prescribed_hours
+    return last + timedelta(hours=minimum)
+
+def render_interval_reference(st):
+    st.markdown('**일반 소아 속방형 해열제 복용 간격**: 아세트아미노펜 4~6시간 / 이부프로펜 6~8시간')
+    st.caption('제품 설명서·처방의 간격과 최대 횟수 우선. 생후 3개월 미만은 의료진 확인, 이부프로펜은 생후 6개월 미만 또는 탈수·신장질환·출혈 위험 시 임의 사용 금지. 동일 성분 중복 주의.')
+    st.warning('항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요. 심한 호흡곤란·의식저하는 즉시 119.')
+
+def render_interval_clock(st,wkey):
+    render_interval_reference(st)
+    with st.expander('마지막 복용 시각으로 최소 간격 확인 (선택)', expanded=False):
+        drug=st.selectbox('복용한 성분', ['APAP','IBU'], format_func=lambda x: '아세트아미노펜' if x=='APAP' else '이부프로펜', key=wkey('interval_drug'))
+        now=datetime.now(KST)
+        day=st.date_input('마지막 복용 날짜 (한국시간)', value=None, max_value=now.date(), key=wkey('interval_day'))
+        clock=st.text_input('마지막 복용 시각 (24시간제)', placeholder='예: 14:30', key=wkey('interval_clock'))
+        prescribed=st.text_input('제품·처방에 명시된 최소 간격 (시간, 선택)', placeholder='예: 6', key=wkey('interval_prescribed'))
+        if day is None or not clock.strip():
+            st.caption('실제 복용 날짜와 시각을 입력하세요. 모르면 계산하지 않습니다.')
+            return
+        try:
+            t=datetime.strptime(clock.strip(), '%H:%M').time()
+            last=datetime.combine(day,t,tzinfo=KST)
+            end=interval_end(drug,last,now,float(prescribed) if prescribed.strip() else None)
+        except (ValueError, TypeError, OverflowError):
+            st.warning('복용 시각 또는 처방 간격을 확인하세요. 미래 시각은 입력할 수 없습니다.')
+            return
+        st.write(f'최소 간격 경과 시각: **{end:%Y-%m-%d %H:%M} (KST)**')
+        if now < end:
+            st.warning('최소 간격이 아직 지나지 않았습니다.')
+        else:
+            st.info('시간 기준 최소 간격 경과. 복용 가능 판정은 아닙니다.')
+        st.caption('입력한 성분의 시간만 계산합니다. 연령·금기·제품별 간격·최근 24시간 누적량·복용 횟수는 별도 확인하세요. 자동 투약 알림이나 교차복용 일정은 생성하지 않습니다.')
