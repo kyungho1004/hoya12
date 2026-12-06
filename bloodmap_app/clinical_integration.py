@@ -159,6 +159,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if aki: raise_to(2 if aki>=2 else 1, renal.get('flags', []))
     renal_age = st.session_state.get(wkey('age_years')) if st.session_state.get(wkey('p1_age_confirm')) else None
     renal_severity, renal_notes = run('신기능 이상 선별', lambda: renal_risk_screen(labs, renal_age, symptoms), (0, []))
+    if aki:
+        renal_notes = [r.replace('기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님', '즉시 의료진 평가 필요; AKI 단계는 별도 KDIGO 평가 참조') for r in renal_notes]
     raise_to(renal_severity, renal_notes)
     def vitals():
         from bloodmap_vital_p0 import vital_inputs, vital_screen
@@ -193,6 +195,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if severity>=1: reasons=[r for r in reasons if not r.startswith('입력된 정보에서 고위험 신호 미검출')]
     if severity==3: reasons.append('생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.')
     elif severity==2: reasons.append('즉시 의료진 연락 및 응급 평가; 심한 증상 또는 이동 곤란 시 119')
+    if any(r.startswith("혈소판 단위 미확인(입력") for r in reasons):
+        reasons = [r for r in reasons if r != "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."]
     return LABELS[severity],list(dict.fromkeys(reasons))
 
 
@@ -214,7 +218,7 @@ def plain_reason(reason):
     if r.startswith('현저한 Cr 상승'):
         return '신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다. 즉시 의료진의 평가를 받으세요.'
     if r.startswith('고칼륨혈증 K'):
-        return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사가 필요합니다.'
+        return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사 및 심장 박동 감시가 필요합니다.'
     if r.startswith('중증 이온화 칼슘 저하'):
         return '혈액 속 실제로 작용하는 칼슘이 매우 낮습니다. 즉시 응급 평가와 심전도 검사가 필요합니다.'
     if r.startswith('TLS 가능성과 AKI 3단계'):
@@ -245,4 +249,10 @@ def plain_reasons(reasons):
     result = list(dict.fromkeys(plain_reason(r) for r in reasons))
     if any(r.startswith("혈소판이 매우 낮을 가능성이") for r in result):
         result = [r for r in result if r != "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."]
+    if any(r.startswith("혈액 속 칼륨이 매우 높습니다") for r in result):
+        result = [r for r in result if not r.startswith("🚨 혈액 속 칼륨 수치가 위험한 범위입니다")]
+    if any(r.startswith("혈액 속 실제로 작용하는 칼슘이 매우 낮습니다") for r in result):
+        result = [r for r in result if not r.startswith("🚨 혈액 속 칼슘 수치가 위험한 범위입니다")]
+    if any(r.startswith("신장 기능이 심하게 저하된 상태") for r in result):
+        result = [r for r in result if not r.startswith("신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다")]
     return result
