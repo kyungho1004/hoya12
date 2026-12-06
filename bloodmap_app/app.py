@@ -94,7 +94,27 @@ except Exception:
 
 # ===== Robust import guard (auto-injected) =====
 import importlib, types
-from peds_guide import render_section_constipation, render_section_diarrhea, render_section_vomit
+# P0: defer optional pediatric import until its existing guarded UI call.
+# Never mutate sys.modules or replace the clinical guide with a dummy module.
+def _render_peds_section(name):
+    try:
+        module = importlib.import_module("peds_guide")
+        fn = getattr(module, name)
+    except (ImportError, KeyError, AttributeError):
+        import logging
+        logging.getLogger(__name__).exception("Pediatric guide import failed: %s", name)
+        st.error("소아 상세 가이드 로딩 실패: 해당 평가를 사용할 수 없습니다. 잠시 후 다시 시도하세요.")
+        raise
+    return fn()
+
+def render_section_constipation():
+    return _render_peds_section("render_section_constipation")
+
+def render_section_diarrhea():
+    return _render_peds_section("render_section_diarrhea")
+
+def render_section_vomit():
+    return _render_peds_section("render_section_vomit")
 
 def _safe_import(modname):
     try:
@@ -3000,7 +3020,7 @@ with t_report:
         st.code(qr_text, language="text")
         qr_png = _qr_image_bytes(qr_text)
         if qr_png:
-            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", use_column_width=False)
+            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width="content")
             st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
         else:
             st.info("QR 생성 실패(용량 초과 또는 라이브러리 오류 가능). 위 전체 텍스트를 공유하세요.")
