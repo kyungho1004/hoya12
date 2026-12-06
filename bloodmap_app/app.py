@@ -1372,6 +1372,7 @@ def _normalize_abbr(k: str) -> str:
         "TBIL": "T.B",
         "ALB": "Alb",
         "BUN": "BUN",
+        "UA": "UA", "URICACID": "UA", "LDH": "LDH", "ICA": "iCa", "MG": "Mg", "CL": "Cl", "HCO3": "HCO3",
     }
     return alias.get(k, k)
 
@@ -1411,6 +1412,9 @@ LAB_REF_PEDS = {
     "Alb": (3.8, 5.4),
     "BUN": (5, 18),
 }
+EXTRA_LABS = [("UA", "요산"), ("LDH", "젖산탈수소효소"), ("iCa", "이온화 칼슘"), ("Mg", "마그네슘"), ("Cl", "염소"), ("HCO3", "중탄산염")]
+LAB_UNITS = {"WBC":" ×10³/µL", "PLT":" ×10³/µL", "ANC":" /µL", "UA":" mg/dL", "LDH":" U/L", "iCa":" mmol/L", "Mg":" mg/dL", "Cl":" mmol/L", "HCO3":" mmol/L", "K":" mmol/L", "Na":" mmol/L", "Ca":" mg/dL", "P":" mg/dL", "Cr":" mg/dL", "BUN":" mg/dL", "Glu":" mg/dL", "Hb":" g/dL", "Alb":" g/dL", "T.P":" g/dL", "T.B":" mg/dL", "AST":" U/L", "ALT":" U/L"}
+
 def lab_ref(is_peds: bool):
     return LAB_REF_PEDS if is_peds else LAB_REF_ADULT
 
@@ -1472,6 +1476,8 @@ with t_labs:
         ("ALT", "ALT"),
         ("BUN", "BUN"),
     ]
+    order += EXTRA_LABS
+    st.caption("소아 참고범위는 간이 범위입니다. 연령·성별·검사실별 참고치가 우선이며 정상 판정이 아닙니다.")
     with st.expander("📋 검사값 붙여넣기(자동 인식)", expanded=False):
         pasted = st.text_area("예: WBC: 4.5\nHb 12.3\nPLT, 200\nNa 140 mmol/L", height=120, key=wkey("labs_paste"))
         if st.button("붙여넣기 파싱 → 적용", key=wkey("parse_paste")):
@@ -1506,14 +1512,14 @@ with t_labs:
             except Exception:
                 st.error("파싱 중 예외가 발생했지만 앱은 계속 동작합니다. 입력 형식을 다시 확인하세요.")
 
-    st.caption("단위 확인: WBC·PLT는 ×10³/µL, ANC는 /µL. 예: PLT 28,000/µL → 28 입력. 기존 기록도 단위를 확인하세요.")
+    st.caption("PLT는 결과지 단위를 선택하고 원래 숫자를 입력하세요. WBC는 ×10³/µL, ANC는 /µL. CRP는 mg/dL 기준인지 검사실에서 확인하세요.")
     plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
     cols = st.columns(4)
     values = {}
     input_errors = []
     for i, (abbr, kor) in enumerate(order):
         with cols[i % 4]:
-            unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
+            unit = LAB_UNITS.get(abbr, "")
             lab_key = wkey(abbr)
             # Text widgets require string session values, including pasted legacy values.
             if lab_key not in st.session_state:
@@ -1803,6 +1809,12 @@ def _aggregate_all_aes(meds, db):
 # CHEMO
 with t_chemo:
     st.subheader("항암제(진단 기반)")
+    with st.expander("항암 치료 시간축 (선택)", expanded=False):
+        st.selectbox("치료 단계", ["미확인", "유도", "공고", "강화", "유지", "기타"], key=wkey("p12_phase"))
+        st.text_input("치료 Day (프로토콜 기준)", key=wkey("p12_day"))
+        st.text_input("최근 항암 투여 시각 (KST, YYYY-MM-DD HH:MM)", key=wkey("p12_last"))
+        st.checkbox("TLS 관련 검사들이 동일 24시간 내 측정됨 (의료진 확인)", key=wkey("p12_same_day"))
+        st.caption("치료 시간축은 참고 기록이며 항암 용량이나 TLS 확진에 사용하지 않습니다.")
     group = st.session_state.get("onco_group")
     disease = st.session_state.get("onco_disease")
     recs = st.session_state.get("recs_by_dx", {}) or {}
@@ -2644,6 +2656,20 @@ with t_special:
         st.info("현재 표시할 해석이 없습니다. 검사값과 선택 항목을 확인하세요.")
 
 # ---------- QR helper ----------
+def treatment_timeline():
+    from datetime import datetime
+    phase = st.session_state.get(wkey("p12_phase"), "미확인")
+    day = str(st.session_state.get(wkey("p12_day"), "")).strip()
+    last = str(st.session_state.get(wkey("p12_last"), "")).strip()
+    parts = ["치료 단계: " + phase] if phase != "미확인" else []
+    if day: parts.append("치료 Day: " + (day if day.isascii() and day.isdigit() and len(day)<=4 else "입력 오류"))
+    if last:
+        try:
+            parsed = datetime.strptime(last, "%Y-%m-%d %H:%M")
+            parts.append("최근 항암(KST): " + parsed.strftime("%Y-%m-%d %H:%M") if parsed <= now_kst().replace(tzinfo=None) else "최근 항암: 미래 시각 오류")
+        except ValueError: parts.append("최근 항암: 시각 형식 오류")
+    return parts
+
 def _build_hospital_summary(triage):
     labs = st.session_state.get(wkey("labs_dict"), {}) or {}
     temp = st.session_state.get(wkey("cur_temp")) or "—"
@@ -2669,11 +2695,12 @@ def _build_hospital_summary(triage):
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
+    pick += [k for k, _ in EXTRA_LABS]
     lab_parts = []
     for k in pick:
         v = labs.get(k)
         if v not in (None, ""):
-            unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(k, "")
+            unit = LAB_UNITS.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
         elif str(st.session_state.get(wkey(k), "") or "").strip():
             lab_parts.append(f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류")
@@ -2693,14 +2720,16 @@ def _build_hospital_summary(triage):
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
     special_line = ", ".join(parts) or "—"
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or st.session_state.get(wkey("sym_confusion")):
-        risk_line = "의식저하: 음식·음료를 입으로 주지 마세요. · " + risk_line
+        oral = "의식저하: 음식·음료를 입으로 주지 마세요."
+        if oral not in risk_line: risk_line = oral + " · " + risk_line
     renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
     _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
     vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
     _age_label = f"{_age}세" if number(_age) is not None else "미확인"
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
-    return f"나이:{_age_label} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    timeline_line = "; ".join(treatment_timeline()) or "미확인"
+    return f"나이:{_age_label} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2974,7 +3003,7 @@ with t_report:
             st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", use_column_width=False)
             st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
         else:
-            st.info("QR 라이브러리를 찾지 못했습니다. 위 텍스트를 그대로 공유하세요. (선택: requirements에 `qrcode` 추가)")
+            st.info("QR 생성 실패(용량 초과 또는 라이브러리 오류 가능). 위 전체 텍스트를 공유하세요.")
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
@@ -2985,6 +3014,19 @@ with t_report:
         lines.append("> and resting peacefully in a world free from all hardships.")
         lines.append("")
         lines.append("---")
+        lines.append("")
+
+        # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
+        # P0: mandatory safety summary, independent of optional report sections.
+        lines.append("## 응급도 평가 (안전 요약)")
+        lines.append(f"- 판정: {level}")
+        if _critical_report:
+            lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
+        if _unsafe_swallow:
+            lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
+        for reason in dict.fromkeys(reasons):
+            lines.append(f"- {reason}")
+        lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
         lines.append("")
 
         if sec_profile:
@@ -3002,19 +3044,6 @@ with t_report:
         lines.append("## 신체정보 / 신장기능")
         lines.extend("- "+x for x in renal_summary(renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))))
         lines.append("")
-        # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
-        # P0: mandatory safety summary, independent of optional report sections.
-        lines.append("## 응급도 평가 (안전 요약)")
-        lines.append(f"- 판정: {level}")
-        if _critical_report:
-            lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
-        if _unsafe_swallow:
-            lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
-        for reason in dict.fromkeys(reasons):
-            lines.append(f"- {reason}")
-        lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
-        lines.append("")
-
         if sec_dx:
             lines.append("## 진단명(암)")
             lines.append(f"- 그룹: {group or '(미선택)'}")
@@ -3023,6 +3052,7 @@ with t_report:
 
         if sec_meds:
             lines.append("## 항암제 요약")
+            lines.extend("- " + x for x in treatment_timeline())
             if meds:
                 for m in meds:
                     try:
@@ -3080,9 +3110,10 @@ with t_report:
                 ("ALT", "ALT"),
                 ("BUN", "BUN"),
             ]
+            all_labs += EXTRA_LABS
             for abbr, kor in all_labs:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
-                unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
+                unit = LAB_UNITS.get(abbr, "")
                 if v not in (None, ""):
                     lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():

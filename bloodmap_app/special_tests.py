@@ -297,6 +297,7 @@ def special_tests_ui() -> List[str]:
                 _record_input("PT 정상 대조 (sec)", key=prefix+"control")
                 _record_input("D-dimer 검사실 상한 (µg/mL, 동일 단위)", key=prefix+"uln")
                 st.selectbox("D-dimer 단위", ["미확인", "FEU", "DDU"], key=prefix+"unit")
+                if dd is not None: raw_results.append("D-dimer 단위: " + str(st.session_state.get(prefix+"unit", "미확인")))
                 st.selectbox("검사실 fibrin marker 상승 분류", ["미확인", "none", "moderate", "strong"], key=prefix+"category", format_func=lambda x: {"none":"상승 없음","moderate":"중등도 상승","strong":"현저 상승"}.get(x,x))
                 st.checkbox("DIC 관련 기저질환 및 동일 시점 검사 확인 (의료진 확인)", key=prefix+"context")
                 if inr is not None and inr >= 1.5: _emit(lines, "warn", f"INR {inr} ≥ 1.5 → 응고 저하/간기능 저하 가능")

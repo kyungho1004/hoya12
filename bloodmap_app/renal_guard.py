@@ -74,7 +74,8 @@ def evaluate(p, age, cr):
     return dict(weight_kg=w,height_cm=h,baseline_weight_kg=bw,weight_change_kg=w-bw if w and bw else None,weight_change_pct=(w-bw)/bw*100 if w and bw else None,baseline_cr_mg_dl=b,current_cr_mg_dl=c,cr_elapsed_h=dt,cr_ratio=ratio,cr_delta_mg_dl=c-b if ratio is not None else None,urine_total_ml=u,urine_duration_h=ut,AKI_cr_stage=cr_stage,AKI_urine_stage=urine_stage,BSA_m2=math.sqrt(w*h/3600) if w and h else None,BMI=w/(h/100)**2 if w and h else None,eGFR=estimate,urine_ml_kg_h=rate,AKI_stage=stage if assessed else None,flags=flags,notes=notes)
 
 def summary(result):
-    return [f"{k}: {v:.6g}" for k,v in result.items() if k not in ("flags","notes") and v is not None] + result["flags"] + result["notes"]
+    labels = {"weight_kg":"체중(kg)","height_cm":"신장(cm)","baseline_weight_kg":"기저 체중(kg)","weight_change_kg":"체중 변화(kg)","weight_change_pct":"체중 변화율(%)", "baseline_cr_mg_dl":"기저 Cr(mg/dL)","current_cr_mg_dl":"현재 Cr(mg/dL)","cr_elapsed_h":"Cr 검사 간격(h)","cr_ratio":"Cr 상승 배수","cr_delta_mg_dl":"Cr 변화량(mg/dL)","urine_total_ml":"소변량(mL)","urine_duration_h":"소변 측정시간(h)","AKI_cr_stage":"Cr 기준 AKI 단계","AKI_urine_stage":"소변량 기준 AKI 단계","BSA_m2":"체표면적(m²)","BMI":"체질량지수(kg/m²)","eGFR":"추정 eGFR(mL/min/1.73m²)","urine_ml_kg_h":"시간당 체중별 소변량(mL/kg/h)","AKI_stage":"통합 AKI 단계"}
+    return [f"{labels.get(k,k)}: {v:.6g}" for k,v in result.items() if k not in ("flags","notes") and v is not None] + result["flags"] + result["notes"]
 
 def render_profile(st,wkey):
     st.subheader("실측 신체정보")

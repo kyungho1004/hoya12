@@ -53,7 +53,7 @@ def glucose_risk_screen(labs, symptoms, avpu=None):
     notes.append('완전히 깨어 있고 안전하게 삼킬 수 있을 때만 기존 저혈당 대응 지침에 따라 빠르게 흡수되는 당을 섭취하고 15분 후 재측정하세요. 영유아는 의료진 지침을 우선하세요. 의식 또는 삼킴 상태가 불확실하면 경구 섭취 금지; 응급 도움을 요청하세요.')
     return 2, notes
 
-def tls_risk_screen(labs, age, aki=None):
+def tls_risk_screen(labs, age, aki=None, same_day=False):
     """Pattern screen only; not Cairo-Bishop diagnosis. K mmol/L, P/Ca mg/dL."""
     from emergency_engine import number
     k,p,ca = (number(labs.get(x)) for x in ('K','P','Ca'))
@@ -63,8 +63,12 @@ def tls_risk_screen(labs, age, aki=None):
     if k is not None and k >= 6: hits.append(f'K {k:g}')
     if p is not None and p >= p_limit: hits.append(f'P {p:g}')
     if ca is not None and ca <= 7: hits.append(f'총 Ca {ca:g}')
+    ua = number(labs.get('UA'))
+    if ua is not None and ua >= 8: hits.append(f'요산 {ua:g} mg/dL')
     if len(hits) < 2: return 0, []
     notes = ['TLS 가능 대사 이상 조합: '+', '.join(hits)+' — 종양용해증후군 감별 및 즉시 의료진 평가; 확진 아님. 요산, 검사 단위·시간축, 항암 시점 및 이온화 칼슘 확인 필요.']
+    if same_day: notes.append('동일 24시간 검사 확인됨: TLS 감별 참고; 치료 전후 시간축 및 임상 원인 확인 필요')
+    else: notes.append('TLS 검사 동시성 미확인: 서로 다른 시점의 검사로 확진 불가')
     if aki in (2,3): notes.append('TLS 가능 대사 이상과 AKI 동반: 즉시 응급 평가')
     return 2, notes
 
@@ -121,7 +125,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     raise_to(v.get('severity',0),v.get('notes',[]))
     glucose_severity, glucose_notes = run('저혈당', lambda: glucose_risk_screen(labs, symptoms, st.session_state.get(wkey('vital_avpu'))), (0, []))
     raise_to(glucose_severity, glucose_notes)
-    tls_severity, tls_notes = run("TLS 위험 선별", lambda: tls_risk_screen(labs, renal_age, aki), (0, []))
+    tls_severity, tls_notes = run("TLS 위험 선별", lambda: tls_risk_screen(labs, renal_age, aki, st.session_state.get(wkey("p12_same_day"), False)), (0, []))
     raise_to(tls_severity, tls_notes)
     def electrolytes():
         from alerts import _calc_banners
