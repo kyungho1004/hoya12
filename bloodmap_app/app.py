@@ -429,19 +429,9 @@ def wkey(name: str) -> str:
     return f"{who}:{name}"
 
 def _try_float(s):
-    if s is None:
-        return None
-    if isinstance(s, (int, float)):
-        return float(s)
-    s = str(s)
-    m = re.search(r'([-+]?[0-9]*[\\.,]?[0-9]+)', s)
-    if not m:
-        return None
-    num = m.group(1).replace(",", ".")
-    try:
-        return float(num)
-    except Exception:
-        return None
+    from emergency_engine import parse_lab_number
+    return parse_lab_number(s)
+
 
 def _safe_float(v, default=0.0):
     try:
@@ -1307,7 +1297,7 @@ def render_symptom_explain_peds(*, stool, fever, persistent_vomit, oliguria, cou
         tips["수족구 의심"] = (t, w)
 
     try:
-        anc_val = float(str(st.session_state.get("labs_dict", {}).get("ANC", "")).replace(",", "."))
+        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
@@ -1455,7 +1445,7 @@ with t_labs:
                         s = line.strip()
                         if not s:
                             continue
-                        parts = re.split(r'[:;,\t\-=\u00b7\u2022]| {2,}', s)
+                        parts = re.split(r'[:;\t=\u00b7\u2022]| {2,}', s, maxsplit=1)
                         parts = [p for p in parts if p.strip()]
                         if len(parts) >= 2:
                             k = _normalize_abbr(parts[0])
@@ -1485,6 +1475,8 @@ with t_labs:
         with cols[i % 4]:
             val = st.text_input(f"{abbr} — {kor}", value=str(st.session_state.get(wkey(abbr), "")), key=wkey(abbr))
             values[abbr] = _try_float(val)
+            if str(val).strip() and values[abbr] is None:
+                st.warning("수치 형식 확인: 숫자만 입력하세요 (예: 1,200 또는 1.2).")
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
                 st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
@@ -2031,7 +2023,7 @@ with t_peds:
 
     # ANC 기반 음식 안전 가이드(저호중구 시)
     try:
-        anc_val = float(str(st.session_state.get("labs_dict", {}).get("ANC", "")).replace(",", "."))
+        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
@@ -2673,8 +2665,7 @@ with t_report:
     with col_side:
         st.markdown("### 📊 기록/그래프 패널")
 
-        st.session_state.setdefault("lab_history", [])
-        hist = st.session_state["lab_history"]
+        hist = st.session_state.setdefault("_lab_history_by_profile", {}).setdefault(st.session_state.get("key", "guest#PIN"), [])
 
         tab_log, tab_plot, tab_export = st.tabs(["📝 기록", "📈 그래프", "⬇️ 내보내기"])
 
@@ -2710,8 +2701,7 @@ with t_report:
                         st.warning("비정상적으로 보이는 값 감지: " + ", ".join(weird) + " — 단위/오타를 확인하세요.")
             with cols_btn[1]:
                 if st.button("🗑️ 기록 비우기", key=wkey("clear_history")) and hist:
-                    st.session_state["lab_history"] = []
-                    hist = st.session_state["lab_history"]
+                    hist.clear()
                     st.warning("기록을 모두 비웠습니다.")
             with cols_btn[2]:
                 st.caption(f"총 {len(hist)}건")
@@ -2756,7 +2746,7 @@ with t_report:
                         for h in hist:
                             v = (h.get("labs", {}) or {}).get(m, "")
                             try:
-                                v = float(str(v).replace(",", "."))
+                                v = _try_float(v)
                             except Exception:
                                 v = None
                             y.append(v)
@@ -2790,7 +2780,7 @@ with t_report:
                             for m in pick:
                                 v = (h.get("labs", {}) or {}).get(m, None)
                                 try:
-                                    v = float(str(v).replace(",", "."))
+                                    v = _try_float(v)
                                 except Exception:
                                     v = None
                                 row[m] = v
@@ -3012,29 +3002,40 @@ def render_graph_panel():
     except Exception:
         pass
 
-    # 파일 로딩
-    csv_files = []
-    try:
-        csv_files = [os.path.join(base_dir, f) for f in os.listdir(base_dir) if f.lower().endswith(".csv")]
-    except Exception:
-        csv_files = []
-
-    file_map = {os.path.basename(p): p for p in csv_files}
+    # PIN 형식 확인은 소유권 인증이 아니므로 서버 전체 CSV 열람 금지.
+    # 세션별 무작위 저장 ID로 신규 파일만 접근; 기존 파일은 수동 이관.
+    import secrets
+    from graph_io import save, load
+    profile = st.session_state.get("key", "guest#PIN")
+    ids = st.session_state.setdefault("_graph_storage_ids", {})
+    if profile not in ids:
+        ids[profile] = secrets.token_hex(32)
+    storage_id = ids[profile]
+    hist = st.session_state.setdefault("_lab_history_by_profile", {}).setdefault(profile, [])
+    if st.button("현재 세션 기록 외부 저장", key=wkey("g2_save")):
+        rows = [{"ts": h.get("ts", ""), **(h.get("labs") or {})} for h in hist]
+        if not rows:
+            st.info("저장할 기록이 없습니다.")
+        else:
+            _, saved = save(storage_id, df=pd.DataFrame(rows), base_dir=base_dir)
+            if saved:
+                st.success("현재 세션 기록을 외부 저장했습니다.")
+            else:
+                st.error("외부 저장 실패: 기존 파일은 유지됩니다.")
     mode = st.radio("데이터 소스", ["세션 기록", "CSV 파일"], horizontal=True, key=wkey("g2_mode"))
     df = None
-
-    hist = st.session_state.get("lab_history", [])
-
-    if mode == "CSV 파일" and file_map:
-        sel_name = st.selectbox("기록 파일 선택", sorted(file_map.keys()), key=wkey("g2_csv_select"))
-        path = file_map[sel_name]
+    if mode == "CSV 파일":
+        _, path = load(storage_id, base_dir=base_dir)
+        uploaded = st.file_uploader("본인 기록 CSV 직접 불러오기", type=["csv"], key=wkey("g2_upload"))
         try:
-            df = pd.read_csv(path)
-        except Exception as e:
-            st.error(f"CSV를 읽을 수 없습니다: {e}")
-            df = None
-    elif mode == "CSV 파일" and not file_map:
-        st.info("CSV 파일이 없습니다. 세션 기록을 사용하거나 /mnt/data/bloodmap_graph 폴더에 CSV를 넣어주세요.")
+            if uploaded is not None:
+                df = pd.read_csv(uploaded)
+            elif path:
+                df = pd.read_csv(path)
+            else:
+                st.info("현재 세션 저장 파일이 없습니다. 기존 CSV는 직접 불러오세요.")
+        except Exception:
+            st.error("CSV를 읽을 수 없습니다.")
 
     # 세션 기록 → DataFrame
     if mode == "세션 기록":
@@ -3058,6 +3059,13 @@ def render_graph_panel():
     if df is None:
         return
 
+    def _graph_timestamp(v):
+        try:
+            t = pd.Timestamp(v)
+            return t.tz_localize("Asia/Seoul") if t.tzinfo is None else t
+        except Exception:
+            return pd.NaT
+
     # 시간축 정렬/정규화
     time_col = None
     for cand in ["ts", "date", "Date", "timestamp", "Timestamp", "time", "Time", "sample_time"]:
@@ -3069,7 +3077,7 @@ def render_graph_panel():
         time_col = "_ts"
     else:
         try:
-            df["_ts"] = pd.to_datetime(df[time_col])
+            df["_ts"] = pd.to_datetime(df[time_col].map(lambda v: _graph_timestamp(v)), utc=True, errors="coerce").dt.tz_convert("Asia/Seoul")
             time_col = "_ts"
         except Exception:
             pass
@@ -3086,7 +3094,7 @@ def render_graph_panel():
     period = st.radio("기간", ("전체", "최근 7일", "최근 14일", "최근 30일"), horizontal=True, key=wkey("g2_period"))
     if period != "전체" and "datetime64" in str(df[time_col].dtype):
         days = {"최근 7일": 7, "최근 14일": 14, "최근 30일": 30}[period]
-        cutoff = _dt.datetime.now() - _dt.timedelta(days=days)
+        cutoff = pd.Timestamp.now(tz="Asia/Seoul") - pd.Timedelta(days=days)
         try:
             mask = df[time_col] >= cutoff
             df = df[mask]
@@ -3104,7 +3112,7 @@ def render_graph_panel():
     else:
         for m_ in picks:
             try:
-                y = pd.to_numeric(df[m_], errors="coerce")
+                y = df[m_].map(_try_float)
             except Exception:
                 y = df[m_]
             fig, ax = plt.subplots()
@@ -3114,6 +3122,7 @@ def render_graph_panel():
             ax.set_ylabel(m_)
             fig.autofmt_xdate(rotation=45)
             st.pyplot(fig)
+            plt.close(fig)
 
 with t_graph:
     render_graph_panel()

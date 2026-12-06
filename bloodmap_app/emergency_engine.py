@@ -2,17 +2,28 @@
 Thresholds require clinical approval before production deployment.
 """
 import math
+import re
 
 SYMPTOM_KEYS = ('hematuria','melena','hematochezia','chest_pain','dyspnea','confusion','oliguria','persistent_vomit','petechiae','thunderclap','visual_change')
 
-def number(value):
-    try:
-        if isinstance(value, bool):
-            return None
-        n = float(str(value).strip().replace(',', '.'))
-        return n if math.isfinite(n) and n >= 0 else None
-    except (ValueError, TypeError):
+def parse_lab_number(value):
+    """Strict scalar: dot decimal, comma thousands; no implicit unit conversion."""
+    if value is None or isinstance(value, bool):
         return None
+    raw = str(value).strip()
+    if not re.fullmatch(r'[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|[+-]?\.[0-9]+(?:[eE][+-]?[0-9]+)?', raw):
+        return None
+    try:
+        n = float(raw.replace(',', ''))
+        return n if math.isfinite(n) else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def number(value):
+    n = parse_lab_number(value)
+    return n if n is not None and n >= 0 else None
+
 
 def assess(labs, temp, symptoms):
     labs, symptoms = labs or {}, symptoms or {}

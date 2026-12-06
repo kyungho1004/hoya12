@@ -5,12 +5,9 @@ from datetime import date, datetime, timedelta
 
 # ---------- 숫자/포맷 유틸 ----------
 def clean_num(s):
-    if s is None: return None
-    try:
-        x = str(s).strip().replace("±","").replace("+","").replace(",","")
-        if x in {"","-"}: return None
-        return float(x)
-    except: return None
+    from emergency_engine import parse_lab_number
+    return parse_lab_number(s)
+
 
 def round_half(x):
     try: return round(float(x)*2)/2
