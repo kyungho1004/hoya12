@@ -1429,6 +1429,19 @@ def lab_validate(abbr: str, val, is_peds: bool):
         return f"⬆️ 기준치 초과({lo}~{hi})"
     return "정상범위"
 
+def normalize_platelet(raw, unit):
+    from emergency_engine import number
+    n = number(raw)
+    if n is None:
+        return None, "음수 또는 숫자 형식 오류"
+    if unit == "/µL":
+        n /= 1000
+    elif unit != "×10³/µL":
+        return None, "혈소판 단위 미확인"
+    if n > 2000:
+        return None, "혈소판 단위 또는 극단값 확인 필요: 즉시 원본 검사결과 및 의료진 확인"
+    return n, None
+
 with t_labs:
     st.subheader("피수치 입력 — 붙여넣기 지원 (견고)")
     st.caption("예: 'WBC: 4.5', 'Hb 12.3', 'PLT, 200', 'Na 140 mmol/L'…")
@@ -1494,6 +1507,7 @@ with t_labs:
                 st.error("파싱 중 예외가 발생했지만 앱은 계속 동작합니다. 입력 형식을 다시 확인하세요.")
 
     st.caption("단위 확인: WBC·PLT는 ×10³/µL, ANC는 /µL. 예: PLT 28,000/µL → 28 입력. 기존 기록도 단위를 확인하세요.")
+    plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
     cols = st.columns(4)
     values = {}
     input_errors = []
@@ -1507,10 +1521,18 @@ with t_labs:
             elif not isinstance(st.session_state[lab_key], str):
                 raw = st.session_state[lab_key]
                 st.session_state[lab_key] = "" if raw is None else str(raw)
+            if abbr == "PLT":
+                unit = " (단위 선택 필요)" if plt_unit == "미확인" else " " + plt_unit
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
-            values[abbr] = _try_float(val)
+            plt_error = None
+            if abbr == "PLT" and str(val).strip():
+                values[abbr], plt_error = normalize_platelet(val, plt_unit)
+                if values[abbr] is not None:
+                    st.caption(f"판정용 PLT: {values[abbr]:g} ×10³/µL")
+            else:
+                values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
-                msg = f"{abbr} 입력 오류: 음수 또는 숫자 형식 오류 — 임상 판정 제외"
+                msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
                 input_errors.append(msg)
                 st.warning(msg)
             msg = lab_validate(abbr, values[abbr], use_peds)
@@ -1549,10 +1571,14 @@ with t_dx:
     if not ONCO:
         st.warning("onco_map 이 로드되지 않아 기본 목록이 비어있습니다. onco_map.py를 같은 폴더나 modules/ 에 두세요.")
     groups = sorted(ONCO.keys()) if ONCO else ["혈액암", "고형암"]
-    group = st.selectbox("암 그룹", options=groups, index=0, key=wkey("onco_group_sel"))
-    diseases = sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]
+    group = st.selectbox("암 그룹", options=[None] + groups, index=0, key=wkey("onco_group_manual_v1"), format_func=lambda x: x or "미선택")
+    diseases = (sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]) if group else []
+    if st.session_state.get(wkey("dx_manual_group_context")) != group:
+        st.session_state.pop(wkey("onco_disease_manual_v1"), None)
+        st.session_state[wkey("dx_manual_group_context")] = group
     # [PATCH] Shared diagnosis label formatter; keep original option values.
     def _format_dx_option(x):
+        if x is None: return "미선택"
         formatter = getattr(_onco, "format_dx_label", None)
         if callable(formatter):
             return formatter(x)
@@ -1561,7 +1587,7 @@ with t_dx:
         if any("\uac00" <= ch <= "\ud7a3" for ch in text) or not ko or str(ko).strip().casefold() == text.strip().casefold():
             return text
         return f"{ko} ({text})"
-    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=_format_dx_option)
+    disease = st.selectbox("의심/진단명", options=[None] + diseases, index=0, key=wkey("onco_disease_manual_v1"), format_func=_format_dx_option, disabled=not group)
 
     # Legacy route pin disabled: st.tabs executes hidden tabs too.
     if False:
@@ -1606,7 +1632,7 @@ with t_dx:
                        or st.session_state.get("onco_disease_sel_candidate"))
     disp = None
     try:
-        disp = dx_display(group, disease)
+        disp = dx_display(group, disease) if group and disease else "미선택"
     except Exception as _e:
         # Do not change navigation on a hidden tab error.
         if False:
@@ -1627,7 +1653,7 @@ with t_dx:
     st.session_state["dx_disp"] = disp
     st.info(f"선택: {disp}")
 
-    recs = auto_recs_by_dx(group, disease, DRUG_DB) or {}
+    recs = (auto_recs_by_dx(group, disease, DRUG_DB) or {}) if group and disease else {}
     st.caption("약제 정보 조회용 초안: 치료 권고·병용요법이 아니며 임상 검토 및 국내 허가 확인이 필요합니다. 약제 목록은 완전하지 않습니다.")
     _dx_note = getattr(_onco, "DX_DRUG_INFO_NOTES", {}).get(disease)
     if _dx_note:
@@ -2650,7 +2676,7 @@ def _build_hospital_summary(triage):
             unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
         elif str(st.session_state.get(wkey(k), "") or "").strip():
-            lab_parts.append(f"{k}:입력 형식 오류")
+            lab_parts.append(f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류")
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
@@ -3060,7 +3086,7 @@ with t_report:
                 if v not in (None, ""):
                     lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
-                    lab_lines.append(f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
+                    lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 판정 제외" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
             if lab_lines:
                 lines.append("## 피수치 (입력 항목)")
                 lines.extend(lab_lines)

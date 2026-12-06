@@ -61,7 +61,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         n=number(raw)
         if n is None or not lo<=n<=hi:
             missing.append(k)
-            if raw not in (None,""): flag(1,k+" 입력 범위/형식 확인")
+            if raw not in (None,""): flag(1,dict(VITAL_FIELDS, hr="심박수", temp="체온").get(k,k)+" 입력 범위/형식 확인")
         else: vals[k]=n
     age=number(age)
     if age is None or age>120: age=None; missing.append("확인된 연령")
@@ -72,7 +72,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     mapv=None
     if s is not None and d is not None:
         if d>=s:
-            flag(1,"혈압 조합 오류: DBP ≥ SBP, 즉시 재측정; 혈압 판정 제외")
+            flag(1,"혈압 조합 오류: 이완기 혈압(아래 숫자)이 수축기 혈압(위 숫자) 이상입니다. 즉시 재측정; 혈압 판정 제외")
             vals.pop("sbp", None); vals.pop("dbp", None)
             missing.extend(["sbp", "dbp"])
             s=d=None
@@ -128,7 +128,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     lc=number(lactate)
     if lc is not None and lc>=4 and (fn or dic or aki in (2,3) or tach or (c is not None and c>=3)): flag(3,"고 Lactate와 동반 위험 소견: 중환자 평가 고려")
     if fn and dic and aki in (2,3): flag(3,"FN·DIC·AKI 동반: 다장기 기능장애 위험")
-    if missing: notes.append("미평가/미확인: "+", ".join(missing))
+    if missing: notes.append("미평가/미확인: "+", ".join(dict(VITAL_FIELDS, hr="심박수", temp="체온").get(k,k) for k in missing))
     return {"severity":severity,"notes":notes,"values":vals,"map":mapv,"missing":missing,"oxygen":oxygen,"avpu":av}
 
 def vital_summary(result):
