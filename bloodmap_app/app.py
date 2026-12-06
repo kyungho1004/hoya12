@@ -429,7 +429,7 @@ def wkey(name: str) -> str:
     return f"{who}:{name}"
 
 def _try_float(s):
-    from bloodmap_emergency_v12 import parse_lab_number
+    from emergency_engine import parse_lab_number
     return parse_lab_number(s)
 
 
@@ -511,7 +511,7 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
         add("고열 ≥38.5℃", 2, "w_temp_ge_38_5")
     elif t is not None and t >= 38.0:
         add("발열 38.0~38.4℃", 1, "w_temp_38_0_38_4")
-    if p is not None and p < 20000:
+    if p is not None and p < 20:
         add("혈소판 <20k", 2, "w_plt_lt20k")
     if h is not None and h < 7.0:
         add("중증 빈혈(Hb<7)", 1, "w_hb_lt7")
@@ -546,9 +546,9 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     risk = sum(item["score"] for item in contrib)
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # [Phase 1] Independent safety overlay; preserve original scores.
-    from bloodmap_emergency_v12 import overlay
+    from emergency_engine import overlay
     return overlay(level, reasons, contrib, labs, temp_c, symptoms,
-                   oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("triage_oncology"))))
+                   oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("p_triage_oncology"))))
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -933,11 +933,6 @@ with t_home:
     oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
     persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
 
-    st.selectbox("현재 항암치료 중 또는 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("triage_oncology"))
-    from care_log_ui import render as render_care_log
-    from alerts import render_risk_banner
-    render_care_log(st, wkey=wkey)
-    render_risk_banner(st, labs={}, care_log=st.session_state.get(wkey("care_log"), []))
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -981,7 +976,7 @@ with t_home:
         alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
     if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
         alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
-    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
+    if (p is not None and p < 20) and (melena or hematochezia or petechiae):
         alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
     if oliguria and persistent_vomit:
         alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
@@ -1475,21 +1470,22 @@ with t_labs:
             except Exception:
                 st.error("파싱 중 예외가 발생했지만 앱은 계속 동작합니다. 입력 형식을 다시 확인하세요.")
 
+    st.caption("단위 확인: WBC·PLT는 ×10³/µL, ANC는 /µL. 예: PLT 28,000/µL → 28 입력. 기존 기록도 단위를 확인하세요.")
     cols = st.columns(4)
     values = {}
     for i, (abbr, kor) in enumerate(order):
         with cols[i % 4]:
-            val = st.text_input(f"{abbr} — {kor}", value=str(st.session_state.get(wkey(abbr), "")), key=wkey(abbr))
+            unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
+            val = st.text_input(f"{abbr} — {kor}{unit}", value=str(st.session_state.get(wkey(abbr), "")), key=wkey(abbr))
             values[abbr] = _try_float(val)
             if str(val).strip() and values[abbr] is None:
                 st.warning("수치 형식 확인: 숫자만 입력하세요 (예: 1,200 또는 1.2).")
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
                 st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
-    labs_dict = dict(values)
+    labs_dict = st.session_state.get("labs_dict", {})
+    labs_dict.update(values)
     st.session_state["labs_dict"] = labs_dict
-    from renal_guard import render_egfr
-    render_egfr(st, wkey, values.get("Cr"))
     st.markdown(f"**참조범위 기준:** {'소아' if use_peds else '성인'} / **ANC 분류:** {anc_band(values.get('ANC'))}")
 
 # DX
@@ -2051,7 +2047,7 @@ with t_peds:
     # P0: symptom-first screening; never default to a green safety verdict.
     oncology_context = st.selectbox("현재 항암치료 중이거나 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("p_triage_oncology"))
     try:
-        from bloodmap_emergency_v12 import assess_pediatric
+        from emergency_engine import assess_pediatric
         risk_badge, risk_message, risk_reasons = assess_pediatric(
             fever=fever, max_temp=max_temp, anc=anc_val,
             age_years=st.session_state.get(wkey("age_years")),
@@ -2183,8 +2179,6 @@ with t_peds:
     default_wt = _safe_float(prev_wt, 0.0)
     wt = st.number_input("체중(kg)", min_value=0.0, max_value=200.0, value=default_wt, step=0.1, key=wkey("wt_peds_num"))
     st.session_state[wkey("wt_peds")] = wt
-    from antipyretic_guard import render_review
-    render_review(st, wkey, wt)
     if False:  # P0 safety hold: retain legacy code for reviewed reactivation
         try:
             ap_ml_1, ap_ml_max = acetaminophen_ml(wt)
@@ -2578,7 +2572,7 @@ with t_special:
         st.info("현재 표시할 해석이 없습니다. 검사값과 선택 항목을 확인하세요.")
 
 # ---------- QR helper ----------
-def _build_hospital_summary():
+def _build_hospital_summary(triage):
     key_id = st.session_state.get("key", "(미설정)")
     labs = st.session_state.get("labs_dict", {}) or {}
     temp = st.session_state.get(wkey("cur_temp")) or "—"
@@ -2606,10 +2600,13 @@ def _build_hospital_summary():
     for k in pick:
         v = labs.get(k)
         if v not in (None, ""):
-            lab_parts.append(f"{k}:{v}")
+            unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(k, "")
+            lab_parts.append(f"{k}:{v}{unit}")
     labs_line = ", ".join(lab_parts) if lab_parts else "—"
     meds_line = ", ".join(meds) if meds else "—"
-    return f"[PIN]{key_id} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line}"
+    triage_level, triage_reasons, _ = triage
+    risk_line = " · ".join(triage_reasons) or "입력 정보에 따른 제한적 평가"
+    return f"[PIN]{key_id} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2848,7 +2845,8 @@ with t_report:
             sec_profile = st.checkbox("프로필/활력/모드", True if use_dflt else False, key=wkey("sec_profile"))
             sec_symptom = st.checkbox("증상 체크(홈) — (보고서에서 제외됨)", False, key=wkey("sec_symptom"))
             sec_symptom = False
-            sec_emerg = st.checkbox("응급도 평가(기여도/가중치 포함) — (보고서에서 제외됨)", False, key=wkey("sec_emerg"))
+            st.caption("응급도 안전 요약은 보고서 및 QR에 항상 포함됩니다.")
+            sec_emerg = st.checkbox("응급도 상세 기여도/가중치 (미지원)", False, key=wkey("sec_emerg"), disabled=True)
             sec_emerg = False
             sec_dx = st.checkbox("진단명(암 선택)", True if use_dflt else False, key=wkey("sec_dx"))
         with colp2:
@@ -2858,7 +2856,7 @@ with t_report:
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))
 
         st.markdown("### 🏥 병원 전달용 요약 + QR")
-        qr_text = _build_hospital_summary()
+        qr_text = _build_hospital_summary((level, reasons, contrib))
         st.code(qr_text, language="text")
         qr_png = _qr_image_bytes(qr_text)
         if qr_png:
@@ -2887,7 +2885,13 @@ with t_report:
             lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")
             lines.append("")
         # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
-        # (제외됨) 응급도 평가(기여도/가중치 포함) 섹션은 보고서에서 제거되었습니다.
+        # P0: mandatory safety summary, independent of optional report sections.
+        lines.append("## 응급도 평가 (안전 요약)")
+        lines.append(f"- 판정: {level}")
+        for reason in reasons:
+            lines.append(f"- {reason}")
+        lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
+        lines.append("")
 
         if sec_dx:
             lines.append("## 진단명(암)")
@@ -2955,7 +2959,8 @@ with t_report:
             ]
             for abbr, kor in all_labs:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
-                lines.append(f"- {abbr} ({kor}): {v if v not in (None, '') else '—'}")
+                unit = {"WBC": " ×10³/µL", "PLT": " ×10³/µL", "ANC": " /µL"}.get(abbr, "")
+                lines.append(f"- {abbr} ({kor}): {v if v not in (None, '') else '—'}{unit}")
             lines.append(f"- ANC 분류: {anc_band(labs.get('ANC') if isinstance(labs, dict) else None)}")
             lines.append("")
 
@@ -2977,7 +2982,7 @@ with t_report:
 
         lines.append("---")
         lines.append("### 🏥 병원 전달용 텍스트 (QR 동일 내용)")
-        lines.append(_build_hospital_summary())
+        lines.append(qr_text)
         lines.append("")
 
         md = "\n".join(lines)
