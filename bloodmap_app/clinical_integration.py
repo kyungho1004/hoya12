@@ -10,6 +10,29 @@ def severity_of(level):
     if str(level).startswith('🟧') and '평가 제한' not in level: return 1
     return 0
 
+def renal_risk_screen(labs, age, symptoms):
+    """Conservative app screening, not KDIGO staging or a validated triage rule."""
+    from emergency_engine import number
+    cr, bun, age = (number(labs.get('Cr')), number(labs.get('BUN')), number(age))
+    # Existing app reference upper limits; broad pediatric range is not age-specific.
+    upper = 0.8 if age is not None and 1 <= age < 18 else 1.2
+    severity, notes = 0, []
+    if cr is not None and cr > 0 and cr >= 2 * upper:
+        severity = 2
+        notes.append('현저한 Cr 상승(mg/dL 기준): 기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님')
+    elif cr is not None and cr > upper:
+        severity = 1
+        notes.append('Cr 상승 가능: 연령별 검사실 참고범위 및 단위 확인, 의료진 상담')
+    if bun is not None and bun >= 60:
+        severity = max(severity, 1)
+        notes.append('BUN 현저 상승(mg/dL 기준): 원인 및 신기능 확인 필요')
+        if cr is not None and cr > upper:
+            severity = 2
+    if symptoms.get('oliguria') is True:
+        severity = max(severity, 2)
+        notes.append('소변량 급감: 즉시 의료진 평가; 정확한 측정량 없이 AKI 병기 확정 불가')
+    return severity, notes
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -45,6 +68,9 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     renal = run('신기능/AKI', renal_eval, {})
     aki = renal.get('AKI_stage')
     if aki: raise_to(2 if aki>=2 else 1, renal.get('flags', []))
+    renal_age = st.session_state.get(wkey('age_years')) if st.session_state.get(wkey('p1_age_confirm')) else None
+    renal_severity, renal_notes = run('신기능 이상 선별', lambda: renal_risk_screen(labs, renal_age, symptoms), (0, []))
+    raise_to(renal_severity, renal_notes)
     def vitals():
         from bloodmap_vital_p0 import vital_inputs, vital_screen
         from emergency_engine import number
