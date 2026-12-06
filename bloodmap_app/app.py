@@ -552,6 +552,13 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     from emergency_engine import coagulation_screen
     from special_tests import critical_inputs
     flags, score = coagulation_screen(labs, critical_inputs())
+    from renal_guard import profile, evaluate
+    renal = evaluate(profile(st,wkey), st.session_state.get(wkey("age_years")), labs.get("Cr"))
+    if renal["AKI_stage"] is not None and renal["AKI_stage"] >= 2:
+        flags.extend(renal["flags"])
+    elif renal["flags"]:
+        reasons = list(reasons) + renal["flags"]
+        if not level.startswith("🚨"): level = "🟧 주의"
     if flags:
         level = "🚨 응급"
         reasons = list(reasons) + ["Hard Stop: " + f for f in flags]
@@ -611,6 +618,8 @@ with st.sidebar:
         key=wkey("age_years_num"),
     )
     st.session_state[wkey("age_years")] = age_years
+    from renal_guard import render_profile, profile as renal_profile, evaluate as renal_evaluate, summary as renal_summary
+    render_profile(st,wkey)
     auto_peds = age_years < 18.0
     manual_override = st.checkbox("소아/성인 수동 선택", value=False, key=wkey("mode_override"))
     if manual_override:
@@ -1502,6 +1511,8 @@ with t_labs:
     labs_dict = st.session_state.get("labs_dict", {})
     labs_dict.update(values)
     st.session_state["labs_dict"] = labs_dict
+    from renal_guard import render_renal
+    render_renal(st,wkey,st.session_state.get(wkey("age_years")),values.get("Cr"))
     st.markdown(f"**참조범위 기준:** {'소아' if use_peds else '성인'} / **ANC 분류:** {anc_band(values.get('ANC'))}")
 
 # DX
@@ -2193,7 +2204,12 @@ with t_peds:
     st.subheader("해열제 계산기")
     prev_wt = st.session_state.get(wkey("wt_peds"), 0.0)
     default_wt = _safe_float(prev_wt, 0.0)
-    wt = st.number_input("체중(kg)", min_value=0.0, max_value=200.0, value=default_wt, step=0.1, key=wkey("wt_peds_num"))
+    from renal_guard import positive
+    from antipyretic_guard import render_review
+    wt = positive(renal_profile(st,wkey).get("weight"))
+    st.caption(f"공통 프로필 실측 체중: {wt:g} kg" if wt else "실측 체중 미입력 — 사이드바에서 입력")
+    if wt and renal_profile(st,wkey).get("age_confirm") and 0 <= st.session_state.get(wkey("age_years"),0)<18:
+        render_review(st,wkey,wt)
     st.session_state[wkey("wt_peds")] = wt
     if False:  # P0 safety hold: retain legacy code for reviewed reactivation
         try:
@@ -2635,7 +2651,8 @@ def _build_hospital_summary(triage):
     _, score = coagulation_screen(labs, critical)
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
     special_line = ", ".join(parts) or "—"
-    return f"T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
+    return f"신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2715,6 +2732,8 @@ with t_report:
                         "mode": "peds" if bool(st.session_state.get(wkey("is_peds"), False)) else "adult",
                         "ref": lab_ref(bool(st.session_state.get(wkey("is_peds"), False))),
                     }
+                    renal_snapshot = renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))
+                    snap["labs"].update({k:v for k,v in renal_snapshot.items() if k not in ("flags","notes") and v is not None})
                     weird = []
                     for k, v in (snap["labs"] or {}).items():
                         try:
@@ -2765,7 +2784,7 @@ with t_report:
 
         with tab_plot:
             default_metrics = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "Cr", "BUN", "AST", "ALT", "Glu"]
-            all_metrics = sorted({*default_metrics, *list(labs.keys())})
+            all_metrics = sorted({*default_metrics, *list(labs.keys()), *(k for h in hist for k in (h.get("labs") or {}))})
             pick = st.multiselect("그래프 항목 선택", options=all_metrics, default=default_metrics[:4], key=wkey("chart_metrics_tab"))
 
             if not hist:
@@ -2912,6 +2931,9 @@ with t_report:
             lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
             lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")
             lines.append("")
+        lines.append("## 신체정보 / 신장기능")
+        lines.extend("- "+x for x in renal_summary(renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))))
+        lines.append("")
         # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
@@ -3125,7 +3147,7 @@ def render_graph_panel():
             pass
 
     # 항목 선택
-    candidates = ["WBC", "Hb", "PLT", "CRP", "ANC", "Na", "Cr", "BUN", "AST", "ALT", "Glu"]
+    candidates = ["WBC", "Hb", "PLT", "CRP", "ANC", "Na", "Cr", "BUN", "AST", "ALT", "Glu", "weight_kg", "height_cm", "BSA_m2", "BMI", "eGFR", "urine_ml_kg_h", "AKI_stage"]
     cols_avail = [c for c in candidates if c in df.columns]
     if not cols_avail:
         cols_avail = [c for c in df.columns if c not in ["_ts", "ts", "date", "Date", "timestamp", "Timestamp", "time", "Time", "sample_time"]]
