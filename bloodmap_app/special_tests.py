@@ -44,11 +44,32 @@ def _fav_list():
     st.session_state.setdefault("fav_tests", [])
     return st.session_state["fav_tests"]
 
+def _selection_key():
+    return str(st.session_state.get("key", "guest#PIN")) + ":stx:selected"
+
+
+def _selected_groups():
+    valid = {sec_id for _, sec_id in SECTIONS}
+    return [k for k in st.session_state.get(_selection_key(), []) if k in valid]
+
+
+def _save_selection():
+    key = _selection_key()
+    st.session_state[key] = list(st.session_state.get(key + ":widget", []))
+
+
+def _add_favorite(sec_id):
+    key = _selection_key()
+    selected = list(dict.fromkeys(_selected_groups() + [sec_id]))
+    st.session_state[key] = selected
+    st.session_state[key + ":widget"] = selected
+
+
 def critical_inputs():
     prefix = str(st.session_state.get("key", "guest#PIN")) + ":dic:"
     result = {}
     for group, keys in (("coag", ("inr","aptt","fib","dd","pt","control","uln","unit","category","context")), ("lactate", ("lactate",)), ("inflammation", ("pct",))):
-        if st.session_state.get(_tog_key(group), True):
+        if group in _selected_groups():
             result.update({k: st.session_state.get(prefix+k) for k in keys})
     return result
 
@@ -70,30 +91,36 @@ def special_tests_ui() -> List[str]:
         return raw
 
     with st.expander("🧪 특수검사 (선택 입력)", expanded=True):
-        st.caption("특수검사 패치 STX-01 · PCT는 염증 그룹에 있습니다.")
-        st.caption("정성검사는 +/++/+++ , 정량검사는 숫자만 입력. ★로 즐겨찾기 고정.")
+        st.caption("검사 종류를 검색하여 선택하세요. 선택한 검사 그룹만 표시됩니다.")
+        st.caption("선택 해제하면 해당 검사 입력 및 평가에서 제외됩니다. 기존 이상 결과가 사라져도 정상이라는 뜻은 아닙니다.")
         favs = _fav_list()
+        labels = {sec_id: title for title, sec_id in SECTIONS}
+        key = _selection_key()
+        widget_key = key + ":widget"
+        if widget_key not in st.session_state:
+            st.session_state[widget_key] = _selected_groups()
+        selected = st.multiselect("특수검사 선택 (복수 선택 가능)", list(labels),
+                                  format_func=labels.__getitem__, key=widget_key,
+                                  on_change=_save_selection, placeholder="검사 이름 검색 또는 선택")
+        st.session_state[key] = list(selected)
         if favs:
-            st.markdown("**⭐ 즐겨찾기**")
-            chips = st.columns(len(favs))
-            for i, sec_id in enumerate(favs):
-                with chips[i]:
-                    if st.button(f"★ {sec_id}", key=_fav_key(f"chip_{sec_id}")):
-                        st.session_state[_tog_key(sec_id)] = True
-
+            with st.expander("⭐ 즐겨찾기", expanded=False):
+                for sec_id in favs:
+                    if sec_id in labels:
+                        st.button("★ " + labels[sec_id], key=key+":chip:"+sec_id,
+                                  on_click=_add_favorite, args=(sec_id,))
         for title, sec_id in SECTIONS:
+            if sec_id not in selected:
+                continue
             c1, c2 = st.columns([0.8, 0.2])
             with c1:
-                on = st.toggle(title, key=_tog_key(sec_id), value=bool(st.session_state.get(_tog_key(sec_id), True)))
+                st.markdown("**" + title + "**")
             with c2:
                 isfav = sec_id in favs
-                label = "★" if isfav else "☆"
-                if st.button(label, key=_fav_key(f"btn_{sec_id}")):
+                if st.button("★" if isfav else "☆", key=key+":fav:"+sec_id):
                     if isfav: favs.remove(sec_id)
-                    else:
-                        if sec_id not in favs: favs.append(sec_id)
-            if not on:
-                continue
+                    else: favs.append(sec_id)
+                    st.rerun()
 
             # --- 소변검사 / Urinalysis ---
             if sec_id == "urine":
