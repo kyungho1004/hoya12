@@ -429,7 +429,7 @@ def wkey(name: str) -> str:
     return f"{who}:{name}"
 
 def _try_float(s):
-    from emergency_engine import parse_lab_number
+    from bloodmap_emergency_v12 import parse_lab_number
     return parse_lab_number(s)
 
 
@@ -546,7 +546,7 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
     risk = sum(item["score"] for item in contrib)
     level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # [Phase 1] Independent safety overlay; preserve original scores.
-    from emergency_engine import overlay
+    from bloodmap_emergency_v12 import overlay
     return overlay(level, reasons, contrib, labs, temp_c, symptoms,
                    oncology={"예": True, "아니오": False}.get(st.session_state.get(wkey("triage_oncology"))))
 
@@ -2051,7 +2051,7 @@ with t_peds:
     # P0: symptom-first screening; never default to a green safety verdict.
     oncology_context = st.selectbox("현재 항암치료 중이거나 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("p_triage_oncology"))
     try:
-        from emergency_engine import assess_pediatric
+        from bloodmap_emergency_v12 import assess_pediatric
         risk_badge, risk_message, risk_reasons = assess_pediatric(
             fever=fever, max_temp=max_temp, anc=anc_val,
             age_years=st.session_state.get(wkey("age_years")),
