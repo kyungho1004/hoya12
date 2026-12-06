@@ -72,6 +72,26 @@ def tls_risk_screen(labs, age, aki=None, same_day=False):
     if aki in (2,3): notes.append('TLS 가능 대사 이상과 AKI 동반: 즉시 응급 평가')
     return 2, notes
 
+def platelet_risk_screen(labs, raw, unit):
+    """Risk-only screening; never supply inferred PLT to quantitative scores."""
+    from emergency_engine import number
+    confirmed = number(labs.get('PLT'))
+    if confirmed is not None:
+        if confirmed < 20:
+            return 2, [f'중증 저혈소판증 경보: PLT {confirmed:g} ×10³/µL; 즉시 의료진 평가']
+        if confirmed < 150:
+            return 1, [f'저혈소판증: PLT {confirmed:g} ×10³/µL; 치료팀 및 검사실 참고범위 확인']
+        return 0, []
+    n = number(raw)
+    if n is None or unit not in (None, '미확인'):
+        return 0, []
+    candidates = (n, n / 1000)
+    if min(candidates) < 20:
+        return 2, [f'혈소판 단위 미확인(입력 {n:g}): 저혈소판증 및 중증 저혈소판증 가능성; 즉시 원본 검사 단위 확인 및 의료진 연락. 확정 수치 및 ISTH 계산에는 사용하지 않음.']
+    if min(candidates) < 150:
+        return 1, [f'혈소판 단위 미확인(입력 {n:g}): 저혈소판증 가능성; 검사 단위 및 의료진 확인. 확정 수치 및 ISTH 계산에는 사용하지 않음.']
+    return 1, ['혈소판 단위 미확인: 정상 판정 불가; 원본 검사 단위 확인 필요']
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -91,6 +111,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         nonlocal severity
         severity = max(severity, n)
         reasons.extend(messages)
+    plt_severity, plt_notes = run('혈소판 위험 선별', lambda: platelet_risk_screen(labs, st.session_state.get(wkey('PLT')), st.session_state.get(wkey('plt_input_unit_v1'))), (0, []))
+    raise_to(plt_severity, plt_notes)
     def hard():
         from emergency_engine import assess
         return assess(labs, temp, symptoms, {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
