@@ -564,6 +564,14 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
         reasons = list(reasons) + ["Hard Stop: " + f for f in flags]
         advice = "즉시 응급실 평가; 심한 증상 또는 이동이 어려우면 119"
         if advice not in reasons: reasons.append(advice)
+    from emergency_engine import vital_inputs, vital_screen, merge_vital_level
+    _critical = critical_inputs()
+    _age = st.session_state.get(wkey("age_years")) if profile(st,wkey).get("age_confirm") else None
+    _vital = vital_screen(vital_inputs(st,wkey), _age, hr, temp_c, symptoms,
+                          _critical.get("lactate"), renal["AKI_stage"],
+                          any("DIC" in f for f in flags),
+                          any("호중구감소" in f for f in reasons))
+    level, reasons = merge_vital_level(level,reasons,_vital)
     return level, reasons, contrib
 
 # ---------- Preload ----------
@@ -607,6 +615,9 @@ with st.sidebar:
     st.subheader("활력징후")
     temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="36.8")
     hr = st.text_input("심박수(bpm)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="0")
+
+    from emergency_engine import render_vitals
+    render_vitals(st,wkey)
 
     st.subheader("연령/모드")
     age_years = st.number_input(
@@ -2652,7 +2663,10 @@ def _build_hospital_summary(triage):
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
     special_line = ", ".join(parts) or "—"
     renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
-    return f"신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    from emergency_engine import vital_inputs, vital_screen, vital_summary
+    _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
+    vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
+    return f"활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2931,6 +2945,10 @@ with t_report:
             lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
             lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")
             lines.append("")
+        from emergency_engine import vital_inputs, vital_screen, vital_summary
+        lines.append("## 추가 활력징후")
+        lines.extend("- "+x for x in vital_summary(vital_screen(vital_inputs(st,wkey),age_years if renal_profile(st,wkey).get("age_confirm") else None,hr,temp,{})))
+        lines.append("")
         lines.append("## 신체정보 / 신장기능")
         lines.extend("- "+x for x in renal_summary(renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))))
         lines.append("")
