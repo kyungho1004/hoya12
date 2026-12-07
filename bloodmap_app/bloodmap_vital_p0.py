@@ -26,7 +26,7 @@ VITAL_FIELDS = (("sbp","수축기 혈압(mmHg)"),("dbp","이완기 혈압(mmHg)"
 
 def vital_inputs(st, wkey):
     return {k: st.session_state.get(wkey("vital_"+k)) for k in
-            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d")}
+            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")}
 
 def render_vitals(st,wkey):
     fields = (
@@ -40,6 +40,7 @@ def render_vitals(st,wkey):
         with col:
             for k,label,example,help_text in group:
                 st.text_input(label,key=wkey("vital_"+k),placeholder=example,help=help_text)
+    st.checkbox("최근 24시간 이내 38℃ 이상 발열이 있었음", key=wkey("vital_fever_history"), help="해열 후 현재 체온이 내려갔더라도 실제 측정한 발열이 있었다면 체크하세요. 새 환자 평가 시 다시 확인하세요.")
     st.selectbox("현재 산소 공급 여부",["미확인","실내공기","산소 공급 중"],key=wkey("vital_oxygen"),help="산소 치료를 받지 않고 있다면 실내공기를 선택하세요. 처방된 산소를 임의로 중단하지 마세요.")
     avpu_labels = {"미확인":"미확인 / 잘 모르겠음", "A":"A — 깨어 있고 평소처럼 반응함", "V":"V — 불러야 반응함", "P":"P — 의료진 확인: 통증에만 반응함", "U":"U — 반응 없음"}
     st.selectbox("의식 및 반응 상태 (AVPU)",list(avpu_labels),key=wkey("vital_avpu"),format_func=avpu_labels.__getitem__,help="통증 자극을 직접 시행하지 마세요. 새로 발생한 의식 저하나 반응 없음은 즉시 119에 연락하세요.")
@@ -77,6 +78,15 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             missing.extend(["sbp", "dbp"])
             s=d=None
         else: mapv=(s+2*d)/3
+    # P0 infant fever: independent of labs and other normal vital signs.
+    measured_fever = vals.get("temp") is not None and vals["temp"] >= 38.0
+    reported_fever = v.get("fever_history") is True
+    if measured_fever or reported_fever:
+        if age is not None and age < 0.25:
+            group = "생후 28일 미만 신생아" if age < 28/365.25 else "생후 3개월 미만 아기"
+            flag(2, group + "의 38℃ 이상 발열(현재 또는 최근 24시간): 다른 증상이 없어도 즉시 응급실 진료가 필요합니다. 해열 후에도 기다리지 마세요.")
+        elif age is None:
+            flag(1,"38℃ 이상 발열: 나이를 확인하세요. 생후 3개월 미만이면 즉시 응급실 진료가 필요합니다.")
     low=None; tach=False; tachypnea=False
     if age is not None:
         if age<28/365.25:
@@ -196,6 +206,8 @@ def render_independent_triage(st, wkey, age, hr, temp):
     st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 홈에서 선택한 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
     if age is None:
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이와 나이 확인 완료를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
+    values = result["values"]
+    st.caption("실제 평가 입력: 나이 " + (f"{age*365.25:.1f}일" if age is not None and age < 28/365.25 else f"{age*12:g}개월" if age is not None and age < 1 else f"{age:g}세" if age is not None else "미확인") + " / 체온 " + (f"{values['temp']:g}℃" if 'temp' in values else "미확인") + " / 최근 발열 " + ("있음" if st.session_state.get(wkey("vital_fever_history")) is True else "미확인/선택 안 함"))
     if result["severity"] >= 2:
         st.error(level)
     elif result["severity"] == 1:

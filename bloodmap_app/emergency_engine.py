@@ -157,11 +157,12 @@ VITAL_FIELDS = (("sbp","수축기 혈압(mmHg)"),("dbp","이완기 혈압(mmHg)"
 
 def vital_inputs(st, wkey):
     return {k: st.session_state.get(wkey("vital_"+k)) for k in
-            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d")}
+            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")}
 
 def render_vitals(st,wkey):
     for k,label in VITAL_FIELDS:
         st.text_input(label,key=wkey("vital_"+k))
+    st.checkbox("최근 24시간 이내 38℃ 이상 발열이 있었음", key=wkey("vital_fever_history"), help="해열 후 현재 체온이 내려갔더라도 실제 측정한 발열이 있었다면 체크하세요. 새 환자 평가 시 다시 확인하세요.")
     st.selectbox("산소 공급",["미확인","실내공기","산소 공급 중"],key=wkey("vital_oxygen"))
     st.selectbox("의식 상태(AVPU)",["미확인","A","V","P","U"],key=wkey("vital_avpu"))
     st.checkbox("신생아인 경우 만삭 출생 확인",key=wkey("vital_term"))
@@ -195,6 +196,15 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             missing.extend(["sbp", "dbp"])
             s=d=None
         else: mapv=(s+2*d)/3
+    # P0 infant fever: independent of labs and other normal vital signs.
+    measured_fever = vals.get("temp") is not None and vals["temp"] >= 38.0
+    reported_fever = v.get("fever_history") is True
+    if measured_fever or reported_fever:
+        if age is not None and age < 0.25:
+            group = "생후 28일 미만 신생아" if age < 28/365.25 else "생후 3개월 미만 아기"
+            flag(2, group + "의 38℃ 이상 발열(현재 또는 최근 24시간): 다른 증상이 없어도 즉시 응급실 진료가 필요합니다. 해열 후에도 기다리지 마세요.")
+        elif age is None:
+            flag(1,"38℃ 이상 발열: 나이를 확인하세요. 생후 3개월 미만이면 즉시 응급실 진료가 필요합니다.")
     low=None; tach=False; tachypnea=False
     if age is not None:
         if age<28/365.25:
