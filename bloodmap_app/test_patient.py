@@ -70,6 +70,10 @@ def input_values(case, onco, db, label):
     if p['special']:
         d['stx:selected']=['coag','lactate']; d['stx:selected:widget']=['coag','lactate']
         for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
+        # Preserve legacy keys and populate the restored special_tests UI keys.
+        d['stx_v2_coag_enabled']=True
+        for k,v in p['special'].items():
+            d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
     return d,drugs
 
 # Momentary widgets cannot be assigned through Streamlit session_state.
@@ -107,7 +111,8 @@ def render(st,onco,db,label):
                                   key='__synthetic_case_v22')
             except Exception as exc:
                 st.error('가상환자 선택 UI 오류: '+type(exc).__name__+' — '+str(exc))
-                return ss.get('__synthetic_profile')
+                clear(st)
+                return None
             st.caption(f'등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
