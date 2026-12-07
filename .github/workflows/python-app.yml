@@ -1,14 +1,3 @@
-name: BloodMap P0 QA
-
-on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
-  workflow_dispatch:
-
-permissions:
-  contents: read
 
 name: BloodMap P0 QA
 
@@ -52,4 +41,3 @@ jobs:
 
       - name: Run BloodMap UI QA
         run: python qa_ui.py
-
