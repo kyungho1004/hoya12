@@ -9,7 +9,7 @@ def sweep(title, field, values, kind):
         add(f'{title} {value}',{field:value},kind,expected)
 # 30 ANC, 30 platelets, 30 FN, 40 AKI, 40 electrolytes, 30 DIC,
 # 30 vital, 30 TLS, 31 glucose = 291.
-sweep('ANC 경계','labs.ANC',[(v,2 if v<500 else 0) for v in [0,1,10,25,50,75,100,150,200,250,300,350,400,450,480,490,495,498,499,500,501,502,505,510,550,600,750,999,1000,1500]],'anc')
+sweep('ANC 경계','labs.ANC',[(v,2 if v<500 else 1 if v<1500 else 0) for v in [0,1,10,25,50,75,100,150,200,250,300,350,400,450,480,490,495,498,499,500,501,502,505,510,550,600,750,999,1000,1500]],'anc')
 sweep('PLT 경계','labs.PLT',[(v,2 if v<20 else 1 if v<150 else 0) for v in [0,1,2,5,8,10,12,15,18,19,19.9,20,20.1,21,25,30,40,49,50,75,99,100,125,149,149.9,150,150.1,151,200,400]],'plt')
 for a in [50,499,500,501,1500]:
     for t,h in [(37.0,False),(36.8,True),(37.9,False),(38,False),(38.1,False),(39,True)]:

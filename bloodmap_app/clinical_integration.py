@@ -42,6 +42,10 @@ def glucose_risk_screen(labs, symptoms, avpu=None):
     glucose = number(raw)
     if glucose is None:
         return 1, ['혈당 입력 오류: mg/dL 단위 및 수치 확인; 임상 판정 제외']
+    if glucose >= 250:
+        return 2, [f'고혈당 경보: Glu {glucose:g} mg/dL — 즉시 의료진 평가; 케톤·혈액가스·전해질·탈수 확인. DKA/HHS 확진 아님; 인슐린 임의 증량 금지.']
+    if glucose > 140:
+        return 1, [f'고혈당 주의: Glu {glucose:g} mg/dL — 식사 시점 및 검사실 기준 확인, 치료팀 상담.']
     if glucose >= 70:
         return 0, []
     notes = [f'저혈당 경보: Glu {glucose:g} mg/dL (<70); 즉시 대응 및 의료진 평가 필요']
@@ -99,7 +103,7 @@ def critical_electrolytes(labs, aki=None, tls=False, age=None):
     severity, notes = 0, []
     if k is not None and k >= 6:
         severity = 3 if k >= 6.5 else 2
-        notes.append(f'고칼륨혈증 K {k:g} mmol/L: 즉시 응급 평가 및 심전도/심장 모니터링; 검체 용혈 확인으로 평가를 지연하지 마세요.')
+        notes.append(f'고칼륨혈증 K {k:g} mmol/L: 즉시 응급 평가 및 심전도/심장 모니터링; 검체 용혈 확인으로 평가를 지연하지 마세요. 자가 교정 금지.')
     elif k is not None and k >= 5.5:
         severity = max(severity, 1)
         notes.append(f'고칼륨혈증 주의 K {k:g} mmol/L: 치료팀에 신속히 연락하여 재검 및 심전도 필요성 평가; 증상 또는 심전도 이상 시 즉시 응급 평가. 임의 교정 금지.')
@@ -181,7 +185,38 @@ def neutropenia_risk_screen(labs):
     anc = number(labs.get('ANC'))
     if anc is not None and 0 <= anc < 500:
         return 2, ['중증 호중구감소(ANC<500): 발열 여부와 별개로 치료팀에 즉시 연락하여 평가 필요; FN 확진 아님']
+    if anc is not None and anc < 1500:
+        return 1, [f'호중구감소 주의 ANC {anc:g}/µL: 연령별 참고범위 및 치료팀 확인; 발열 시 즉시 연락.']
     return 0, []
+
+def additional_lab_screen(labs, age=None):
+    """Provisional app screening bands; clinical approval required, not diagnostic criteria."""
+    from emergency_engine import number
+    age = number(age)
+    child = age is not None and 1 <= age < 18
+    severity, notes = 0, []
+    # Broad screening bands, not neonatal or age-specific reference intervals.
+    rules = {
+        'Hb': (11 if child else 12, None, 7, None, '빈혈', 'g/dL'),
+        'WBC': (5 if child else 4, 14 if child else 10, 1, 100, '백혈구 이상', '×10³/µL'),
+        'PLT': (None, 450 if child else 400, None, None, '혈소판 상승', '×10³/µL'),
+        'AST': (None, 50 if child else 40, None, 1000, 'AST 상승', 'U/L'),
+        'ALT': (None, 40 if child else 41, None, 1000, 'ALT 상승', 'U/L'),
+        'T.B': (None, 1.2, None, 20, '빌리루빈 상승', 'mg/dL'),
+        'Alb': (3.8 if child else 3.5, None, None, None, '알부민 저하', 'g/dL'),
+        'CRP': (None, 5, None, None, '염증수치 상승', '단위 확인'),
+        'UA': (None, 8, None, None, '요산 상승', 'mg/dL'),
+        'LDH': (None, 1000, None, None, 'LDH 현저 상승', 'U/L'),
+    }
+    for key,(lo,hi,critical_lo,critical_hi,label,unit) in rules.items():
+        n = number(labs.get(key))
+        if n is None: continue
+        urgent = (critical_lo is not None and n < critical_lo) or (critical_hi is not None and n >= critical_hi)
+        abnormal = (lo is not None and n < lo) or (hi is not None and n > hi) or (key == 'UA' and n == 8)
+        if urgent or abnormal:
+            severity = max(severity, 2 if urgent else 1)
+            notes.append(f'{label} {key} {n:g} {unit}: '+('즉시 의료진 평가' if urgent else '치료팀에 신속히 문의 및 재검')+'; 연령·검사실 기준 및 임상 상태 확인. 확진 아님.')
+    return severity, notes
 
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
@@ -231,6 +266,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     aki = renal.get('AKI_stage')
     if aki: raise_to(2 if aki>=2 else 1, renal.get('flags', []))
     renal_age = confirmed_age(st.session_state, wkey)
+    raise_to(*run("추가 혈액검사", lambda: additional_lab_screen(labs, renal_age), (0, [])))
     renal_severity, renal_notes = run('신기능 이상 선별', lambda: renal_risk_screen(labs, renal_age, symptoms), (0, []))
     if aki:
         renal_notes = [r.replace('기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님', '즉시 의료진 평가 필요; AKI 단계는 별도 KDIGO 평가 참조') for r in renal_notes]
@@ -262,7 +298,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         if any(x in title for x in ('나트륨','칼륨','칼슘')): raise_to(2,[title+': '+detail])
     if aki is None: reasons.append('AKI 미평가/평가 제한')
     if score is None: reasons.append('ISTH DIC 점수 미평가/평가 제한')
-    if failures: raise_to(1,['평가 오류: '+', '.join(failures)+' — 정상 판정 불가; 의료진 확인 필요'])
+    if failures: raise_to(2,['평가 오류: '+', '.join(failures)+' — 정상 판정 불가; 의료진 확인 필요'])
     if severity>=1: reasons=[r for r in reasons if not r.startswith('입력된 정보에서 고위험 신호 미검출')]
     if severity==3: reasons.append('생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.')
     elif severity==2: reasons.append('즉시 의료진 연락 및 응급 평가; 심한 증상 또는 이동 곤란 시 119')
@@ -291,7 +327,7 @@ def plain_reason(reason):
     if r.startswith('고칼륨혈증 주의 K'):
         return r
     if r.startswith('고칼륨혈증 K'):
-        return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사 및 심장 박동 감시가 필요합니다.'
+        return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사 및 심장 박동 감시가 필요합니다. 검체 확인으로 평가를 지연하지 마세요. 자가 교정 금지.'
     if r.startswith('중증 이온화 칼슘 저하'):
         return '혈액 속 실제로 작용하는 칼슘이 매우 낮습니다. 즉시 응급 평가와 심전도 검사가 필요합니다.'
     if r.startswith('TLS 가능성과 AKI 3단계'):
@@ -328,4 +364,7 @@ def plain_reasons(reasons):
         result = [r for r in result if not r.startswith("🚨 혈액 속 칼슘 수치가 위험한 범위입니다")]
     if any(r.startswith("신장 기능이 심하게 저하된 상태") for r in result):
         result = [r for r in result if not r.startswith("신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다")]
+    for r in reasons:
+        if any(x in r for x in ("자가 교정 금지", "임의 교정 금지", "경구 섭취 금지", "입으로 주지 마세요", "임의 복용하지", "임의 증량 금지")) and r not in result:
+            result.append(r)
     return result

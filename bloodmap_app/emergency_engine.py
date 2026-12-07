@@ -340,10 +340,14 @@ def enforce_electrolyte_floor(level, reasons, labs, age=None, trace=None):
             trace['electrolyte floor'] = n
             trace['policy mismatches'] = mismatches
         if mismatches:
-            severity = max(severity,1)
+            severity = max(severity,2)
             reasons.append('전해질 정책 버전 불일치: '+', '.join(mismatches)+' — 정상 판정 불가; 의료진 확인 필요')
     except Exception as exc:
-        severity = max(severity,1)
+        severity = max(severity,2)
+        # Independent minimal emergency fallback for known critical inputs.
+        k, na = number(labs.get("K")), number(labs.get("Na"))
+        if (k is not None and k >= 6.5) or (na is not None and (na <= 110 or na >= 170)):
+            severity = 3
         reasons.append('전해질 안전 검증 오류: 정상 판정 불가; 의료진 확인 필요')
         if trace is not None: trace['electrolyte floor error'] = type(exc).__name__
     if severity >= 1:

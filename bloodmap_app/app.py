@@ -578,7 +578,7 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
         if _trace is not None:
             _trace["integration error type"] = type(exc).__name__
         from clinical_integration import LABELS, severity_of
-        level = LABELS[max(1, severity_of(level))]
+        level = LABELS[max(2, severity_of(level))]
         reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
     from emergency_engine import enforce_electrolyte_floor
     from renal_guard import confirmed_age
