@@ -7,10 +7,15 @@ BASE = dict(age=12, diagnosis='ALL', phase='유도', day=12, drugs=['Daunorubici
     labs=dict(WBC=0.8,Hb=7.2,PLT=25,ANC=180,Ca=9.1,P=4.2,Na=138,K=4.1,Alb=3.8,Glu=95,**{'T.P':6.4,'T.B':0.8},AST=32,ALT=35,CRP=2.1,Cr=0.6,BUN=15,UA=4.2,LDH=280,iCa=1.18,Mg=1.9,Cl=103,HCO3=24),
     renal=dict(weight=38,height=150,baseline_weight=38,sex='male',age_confirm=True,baseline_cr=.6,cr_hours=48,urine=1200,urine_hours=24,stable=True,same_interval=True),special={},symptoms={},same_day=False)
 CASES={'TEST092':'Daunorubicin 골수억제','TEST093':'Cisplatin 신독성','TEST094':'Methotrexate 신장·간 이상','TEST095':'복합 응급 FN/DIC/TLS','TEST096':'정상 검사 대조군','TEST097':'발열성 호중구감소','TEST098':'DIC','TEST099':'AKI','TEST100':'TLS'}
+# Deterministic boundary fixtures: expected values are declared, never learned from engine output.
+from synthetic_cases import EXTRA, build_extra
+CASES.update({k: v[0] for k, v in EXTRA.items()})
+
 def authorized(password, secret):
     return isinstance(secret,str) and bool(secret.strip()) and isinstance(password,str) and hmac.compare_digest(password.encode(),secret.encode())
 def fixture(case):
     if case not in CASES: raise ValueError('Unknown synthetic case')
+    if case in EXTRA: return build_extra(case, fixture('TEST096'))
     p=deepcopy(BASE)
     if case!='TEST092':
         p['labs'].update(WBC=6,Hb=13,PLT=220,ANC=3500)
@@ -38,8 +43,8 @@ def evaluate_case(p):
     from drug_db import ensure_onco_drug_db
     from drug_toxicity import assess as toxicity
     l=p['labs']; a=p['age']; s=p['symptoms']; v=p['vitals']; r=evaluate(p['renal'],a,l.get('Cr')); aki=r['AKI_stage']
-    cf,score=coagulation_screen(l,p['special']); fn,fn_notes=fever_context(l,p['temp'],v.get('fever_history'),True)
-    hard=assess(l,p['temp'],s,True)+cf+fn_notes
+    cf,score=coagulation_screen(l,p['special']); fn,fn_notes=fever_context(l,p['temp'],v.get('fever_history'),p.get('oncology',True))
+    hard=assess(l,p['temp'],s,p.get('oncology',True))+cf+fn_notes
     vital=vital_screen(v,a,p['hr'],p['temp'],s,p['special'].get('lactate'),aki,any('DIC' in x for x in cf),fn)
     tls=tls_risk_screen(l,a,aki,p['same_day'])
     checks=[neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2)]
@@ -54,8 +59,10 @@ def input_values(case, onco, db, label):
     drugs=[label(k,db) for k in p['drugs'] if k in db]
     if len(drugs)!=len(p['drugs']): raise ValueError('Synthetic drug missing')
     d={k:str(v) for k,v in p['labs'].items()}
-    d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),onco_group_manual_v1=group,onco_disease_manual_v1=p['diagnosis'],dx_manual_group_context=group,chemo_show_all=True,chemo_dx_context=(group,p['diagnosis']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if case!='TEST096' else '아니오')
+    d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),onco_group_manual_v1=group,onco_disease_manual_v1=p['diagnosis'],dx_manual_group_context=group,chemo_show_all=True,chemo_dx_context=(group,p['diagnosis']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if p.get('oncology',case!='TEST096') else '아니오')
     d['age_entry_v2_세']=str(p['age'])
+    if 'age_input' in p:
+        unit, raw = p['age_input']; d.update(age_unit_v2=unit, age_unit_saved=unit, age_entry_saved=str(raw)); d.pop('age_entry_v2_세',None); d['age_entry_v2_'+unit]=str(raw)
     for k,v in p['renal'].items(): d['p1_'+k]=v if isinstance(v,(bool,str)) else str(v)
     for k,v in p['vitals'].items(): d['vital_'+k]=v if isinstance(v,(bool,str)) else str(v)
     for k,v in p['symptoms'].items(): d['sym_'+k]=v

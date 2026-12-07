@@ -8,8 +8,8 @@ class SyntheticQA(unittest.TestCase):
         for case in CASES:
             d, drugs=input_values(case,build_onco_map(),db,display_label)
             self.assertEqual(d["ANC"],str(fixture(case)["labs"]["ANC"]))
-            self.assertEqual(d["age_entry_v2_세"],"12")
-            self.assertEqual(d["p1_weight"],"38")
+            self.assertEqual(d["age_entry_saved"],str(fixture(case).get("age_input",("세",fixture(case)["age"]))[1]))
+            self.assertEqual(d["p1_weight"],str(fixture(case)["renal"]["weight"]))
             self.assertTrue(drugs)
     def test_production_neutropenia_floor(self):
         from clinical_integration import integrate, severity_of, neutropenia_risk_screen
@@ -60,5 +60,38 @@ class ButtonRestoreQA(unittest.TestCase):
         self.assertFalse(_restorable('real:stx:chip:coag','real'))
         self.assertTrue(_restorable('real:p1_stable','real'))
         self.assertFalse(_restorable('other:ANC','real'))
+
+class ExpandedQA(unittest.TestCase):
+    def test_expanded_boundaries(self):
+        from synthetic_cases import EXTRA, check
+        self.assertEqual(len(CASES),300)
+        for case in EXTRA:
+            with self.subTest(case=case):
+                p=fixture(case)
+                self.assertEqual(check(case,p),EXTRA[case][3])
+    def test_production_integration(self):
+        from synthetic_cases import EXTRA, check
+        from clinical_integration import integrate, severity_of
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        for case in EXTRA:
+            with self.subTest(case=case):
+                p=fixture(case); d,_=input_values(case,build_onco_map(),db,display_label)
+                with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:p['special'])}):
+                    level, notes=integrate('LEVEL 0',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=d),lambda k:k)
+                self.assertFalse(any('평가 오류:' in n for n in notes),notes)
+                kind=EXTRA[case][2]; expected=EXTRA[case][3]
+                floor=expected if kind in ('anc','plt','electrolyte','glucose','vital','tls') else (2 if expected>=2 else expected) if kind=='aki' else 2 if kind=='fn' and expected else 2 if kind=='dic' and expected>=5 else 0
+                self.assertGreaterEqual(severity_of(level),floor)
+    def test_unique_and_isolated(self):
+        import json
+        from synthetic_cases import EXTRA
+        self.assertEqual(len({json.dumps(fixture(k),sort_keys=True) for k in EXTRA}),len(EXTRA))
+        for k in EXTRA:
+            p=fixture(k); p['labs']['ANC']=-999
+            self.assertNotEqual(fixture(k)['labs']['ANC'],-999)
 
 if __name__=='__main__': unittest.main(verbosity=2)
