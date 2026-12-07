@@ -1,0 +1,126 @@
+"""Offline BloodMap regression tests; no patient data or production writes.
+Run from source directory: python qa_regression.py
+"""
+import ast
+import hashlib
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+
+ROOT = Path(__file__).resolve().parent
+REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
+
+class Regression(unittest.TestCase):
+    def test_source_inventory(self):
+        hashes = {}
+        for name in REQUIRED:
+            with self.subTest(module=name):
+                p = ROOT / (name + '.py')
+                data = p.read_bytes()
+                ast.parse(data, filename=str(p))
+                digest = hashlib.sha256(data).hexdigest()
+                self.assertNotIn(digest, hashes)
+                hashes[digest] = name
+
+    def test_vitals(self):
+        import bloodmap_vital_p0 as v
+        import emergency_engine as e
+        base = dict(sbp=115, dbp=75, spo2=98, rr=18, crt=2, avpu='A', oxygen='실내공기')
+        cases = [
+            ('normal',{},80,36.8,{},0,88.333333),
+            ('MAP65',dict(sbp=105,dbp=45),80,36.8,{},0,65),
+            ('MAP64.7',dict(sbp=104,dbp=45),80,36.8,{},2,64.666667),
+            ('hypotension',dict(sbp=75,dbp=40),80,36.8,{},3,51.666667),
+            ('shock',dict(rr=28,crt=5),135,36.8,{},3,88.333333),
+            ('hypertension',dict(sbp=220,dbp=135),80,36.8,{},2,163.333333),
+            ('hypertension symptomatic',dict(sbp=220,dbp=135),80,36.8,{'thunderclap':True},3,163.333333),
+            ('oxygen89',dict(spo2=89),80,36.8,{},3,88.333333),
+            ('oxygen90',dict(spo2=90),80,36.8,{},2,88.333333),
+            ('oxygen94',dict(spo2=94),80,36.8,{},0,88.333333),
+            ('oxygen therapy',dict(spo2=92,oxygen='산소 공급 중'),80,36.8,{},3,88.333333),
+            ('AVPU',dict(avpu='V'),80,36.8,{},3,88.333333),
+            ('RR6',dict(rr=6),80,36.8,{},3,88.333333),
+            ('HR32',{},32,36.8,{},3,88.333333),
+            ('cold',{},80,31.5,{},3,88.333333),
+            ('cold moderate alert',{},80,34.5,{},2,88.333333),
+            ('invalid BP',dict(sbp=75,dbp=120),80,36.8,{},1,None),
+        ]
+        for name,changes,hr,temp,sym,expected,mapv in cases:
+            for engine in (v,e):
+                with self.subTest(case=name,engine=engine.__name__):
+                    result=engine.vital_screen(dict(base,**changes),55,hr,temp,sym)
+                    self.assertEqual(result['severity'],expected)
+                    if mapv is None: self.assertIsNone(result['map'])
+                    else: self.assertAlmostEqual(result['map'],mapv,places=5)
+        for age,temp,history,expected in [(14/365.25,38,False,2),(2/12,36.8,True,2),(2/12,35.5,False,2),(2/12,36.8,False,0)]:
+            with self.subTest(age=age,temp=temp,history=history):
+                result=v.vital_screen(dict(base,sbp=85,dbp=45,rr=40,spo2=99,term=True,fever_history=history),age,145,temp,{})
+                self.assertEqual(result['severity'],expected)
+        self.assertIn('LEVEL 3',v.merge_vital_level('LEVEL 3',[],v.vital_screen(base,55,80,36.8,{}))[0])
+
+    def test_fever(self):
+        from clinical_integration import fever_context
+        for anc,temp,history,expected in [(120,36.8,True,True),(120,36.8,False,False),(120,38,False,True),(500,36.8,True,False)]:
+            with self.subTest(anc=anc,temp=temp,history=history):
+                fn,notes=fever_context({'ANC':anc},temp,history,True)
+                self.assertEqual(fn,expected)
+                if history and expected: self.assertTrue(any('ANC<500' in n for n in notes))
+
+    def test_coagulation(self):
+        from emergency_engine import coagulation_screen
+        special=dict(inr=2.4,aptt=75,fib=65,dd=15,pt=28,control=12,uln=.5,unit='FEU',category='strong',context=True,lactate=8.5)
+        flags,score=coagulation_screen({'PLT':7},special)
+        self.assertEqual(score,8)
+        for marker in ('DIC','ISTH','Lactate'): self.assertTrue(any(marker in f for f in flags))
+        self.assertIsNone(coagulation_screen({'PLT':7},dict(special,control=None))[1])
+        self.assertIsNone(coagulation_screen({},special)[1])
+        self.assertEqual(coagulation_screen({'PLT':200},dict(special,inr=1,aptt=30,fib=300,dd=.3,pt=12,category='none',lactate=1)),([],0))
+
+    def test_metabolic(self):
+        from clinical_integration import critical_electrolytes,glucose_risk_screen,tls_risk_screen,platelet_risk_screen
+        for k,expected in [(5.9,0),(6,2),(6.5,3)]:
+            with self.subTest(k=k): self.assertEqual(critical_electrolytes({'K':k})[0],expected)
+        self.assertEqual(critical_electrolytes({'K':6.1},3,True)[0],3)
+        self.assertEqual(glucose_risk_screen({'Glu':58},{},'V')[0],3)
+        self.assertEqual(glucose_risk_screen({'Glu':70},{},'A')[0],0)
+        self.assertEqual(tls_risk_screen({'K':6.4,'UA':12.8},12)[0],2)
+        self.assertEqual(platelet_risk_screen({'PLT':8},8,'×10³/µL')[0],2)
+
+    def test_renal_age(self):
+        from renal_guard import parse_age,confirmed_age,evaluate,egfr
+        self.assertEqual(parse_age(0,'일'),0)
+        self.assertIsNone(parse_age('', '일'))
+        self.assertIsNone(parse_age(1.5,'개월'))
+        self.assertAlmostEqual(parse_age(2,'개월'),2/12)
+        self.assertIsNone(confirmed_age({'age_entry_saved':'','age_unit_saved':'세','age_years':8},lambda k:k))
+        self.assertAlmostEqual(egfr(8,.5,height=125),103.25)
+        p=dict(weight=32,height=138,baseline_weight=30,baseline_cr=.5,cr_hours=48,urine=80,urine_hours=24,age_confirm=True,same_interval=True,stable=True)
+        r=evaluate(p,10,2.5)
+        self.assertEqual(r['AKI_stage'],3)
+        self.assertEqual(r['AKI_urine_stage'],3)
+        self.assertIsNone(r['eGFR'])
+        self.assertAlmostEqual(r['BSA_m2'],math.sqrt(32*138/3600))
+        self.assertAlmostEqual(r['urine_ml_kg_h'],80/32/24)
+
+    def test_antipyretic(self):
+        from antipyretic_guard import review,interval_end
+        self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
+        self.assertIn('최소 간격 미충족',review(20,100,5,0,5,'IBU')[1])
+        self.assertIn('1회 검토 상한 초과',review(20,160,10,0,4,'APAP')[1])
+        now=datetime(2026,1,1,12,tzinfo=timezone.utc)
+        self.assertEqual(interval_end('IBU',now,now),now+timedelta(hours=6))
+        with self.assertRaises(ValueError): interval_end('APAP',now+timedelta(hours=1),now)
+
+    def test_graph_isolation(self):
+        from graph_io import save,load
+        with tempfile.TemporaryDirectory() as d:
+            _,path=save('QA-only-A',df=[{'ANC':120}],base_dir=d)
+            self.assertIsNotNone(path)
+            self.assertEqual(load('QA-only-A',base_dir=d)[1],path)
+            self.assertEqual(load('QA-only-B',base_dir=d),(None,None))
+            self.assertIn('120',Path(path).read_text(encoding='utf-8-sig'))
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
