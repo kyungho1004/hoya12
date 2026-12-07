@@ -15,6 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    defaults:
+      run:
+        working-directory: bloodmap_app
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
