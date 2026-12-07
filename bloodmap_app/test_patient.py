@@ -8,14 +8,15 @@ BASE = dict(age=12, diagnosis='ALL', phase='유도', day=12, drugs=['Daunorubici
     renal=dict(weight=38,height=150,baseline_weight=38,sex='male',age_confirm=True,baseline_cr=.6,cr_hours=48,urine=1200,urine_hours=24,stable=True,same_interval=True),special={},symptoms={},same_day=False)
 CASES={'TEST092':'Daunorubicin 골수억제','TEST093':'Cisplatin 신독성','TEST094':'Methotrexate 신장·간 이상','TEST095':'복합 응급 FN/DIC/TLS','TEST096':'정상 검사 대조군','TEST097':'발열성 호중구감소','TEST098':'DIC','TEST099':'AKI','TEST100':'TLS'}
 # Deterministic boundary fixtures: expected values are declared, never learned from engine output.
-from synthetic_cases import EXTRA, build_extra
-CASES.update({k: v[0] for k, v in EXTRA.items()})
+from synthetic_cases import EXTRA, ALL_EXTRA, build_extra
+LEGACY_CASES = {**CASES, **{k:v[0] for k,v in ALL_EXTRA.items() if k not in EXTRA}}
+CASES = {k:v[0] for k,v in EXTRA.items()}
 
 def authorized(password, secret):
     return isinstance(secret,str) and bool(secret.strip()) and isinstance(password,str) and hmac.compare_digest(password.encode(),secret.encode())
 def fixture(case):
-    if case not in CASES: raise ValueError('Unknown synthetic case')
-    if case in EXTRA: return build_extra(case, fixture('TEST096'))
+    if case not in CASES and case not in LEGACY_CASES: raise ValueError('Unknown synthetic case')
+    if case in ALL_EXTRA: return build_extra(case, fixture('TEST096'))
     p=deepcopy(BASE)
     if case!='TEST092':
         p['labs'].update(WBC=6,Hb=13,PLT=220,ANC=3500)
@@ -98,7 +99,7 @@ def render(st,onco,db,label):
             else: st.caption('관리자 비밀번호를 입력하세요.')
         else:
             st.success('입력 확인 — 관리자 인증 완료')
-            st.caption(f'CASES300-DIAG01 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
+            st.caption(f'CASES300-V2 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
             with st.expander('가상환자 모듈 진단'):
                 import synthetic_cases as _catalogue
                 st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
