@@ -64,6 +64,16 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             missing.append(k)
             if raw not in (None,""): flag(1,dict(VITAL_FIELDS, hr="심박수", temp="체온").get(k,k)+" 입력 범위/형식 확인")
         else: vals[k]=n
+    # Out-of-range measurements are not accepted as valid, but must not hide danger.
+    for key, raw, condition in (
+        ('체온', temp, lambda n: n < 20),
+        ('심박수', hr, lambda n: n > 350),
+        ('호흡수', v.get('rr'), lambda n: n > 200),
+        ('수축기 혈압', v.get('sbp'), lambda n: n == 0),
+    ):
+        n = number(raw)
+        if n is not None and condition(n):
+            flag(3, f'{key} 극단적 입력: 측정값·단위 즉시 확인; 실제 상태가 위급할 가능성으로 응급 평가 지연 금지')
     age=number(age)
     if age is None or age>120: age=None; missing.append("확인된 연령")
     s,d,o,r,c,h=(vals.get(k) for k in ("sbp","dbp","spo2","rr","crt","hr"))

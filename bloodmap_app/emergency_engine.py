@@ -172,6 +172,9 @@ def render_vitals(st,wkey):
         st.caption("1–12세: 확인된 참고치만 입력. 미입력 시 AAP 간이 선별만 적용.")
 
 def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, fn=False):
+    # Compatibility entry point: canonical vital policy lives in bloodmap_vital_p0.
+    from bloodmap_vital_p0 import vital_screen as canonical_screen
+    return canonical_screen(v, age, hr, temp, symptoms, lactate, aki, dic, fn)
     v=v or {}; symptoms=symptoms or {}; notes=[]; missing=[]; severity=0; vals={}
     def flag(n,msg):
         nonlocal severity

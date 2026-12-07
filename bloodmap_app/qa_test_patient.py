@@ -352,4 +352,17 @@ class DataIntegrity10QA(unittest.TestCase):
             r=vital_screen(p['vitals'],12,105,t,{})
             self.assertEqual(r['severity'],expected,r)
 
+class VitalSafety11QA(unittest.TestCase):
+    def test_extreme_inputs_and_engine_parity(self):
+        from bloodmap_vital_p0 import vital_screen
+        from emergency_engine import vital_screen as legacy
+        p=fixture('TEST096')
+        for changes,hr,temp,expected in [({},105,19,3),({},105,20,3),({},351,36.8,3),({'rr':201},105,36.8,3),({'sbp':0},105,36.8,3),({'spo2':101},105,36.8,1),({},105,40,2),({},105,46,2),({},105,36.8,0)]:
+            with self.subTest(changes=changes,hr=hr,temp=temp):
+                v=dict(p['vitals'],**changes)
+                r=vital_screen(v,12,hr,temp,{})
+                self.assertEqual(r['severity'],expected,r)
+                self.assertEqual(r,legacy(v,12,hr,temp,{}))
+                if expected: self.assertTrue(r['notes'])
+
 if __name__=='__main__': unittest.main(verbosity=2)
