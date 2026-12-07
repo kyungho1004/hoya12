@@ -108,6 +108,9 @@ def critical_electrolytes(labs, aki=None, tls=False):
         notes.append(f'현저한 이온화 칼슘 상승 iCa {ica:g} mmol/L: 즉시 의료진 평가 필요')
     if k is not None and k < 2.5:
         severity=max(severity,2); notes.append('중증 저칼륨혈증: 즉시 응급 평가 및 심전도 확인 필요')
+    elif k is not None and k < 3.5:
+        severity=max(severity,1)
+        notes.append(f'저칼륨혈증 K {k:g} mmol/L: 치료팀에 신속히 연락하여 재검 및 교정 필요성 평가; 음식만으로 교정하거나 칼륨제를 임의 복용하지 마세요.')
     if na is not None and (na < 120 or na >= 160):
         severity=max(severity,2); notes.append('중증 나트륨 이상: 즉시 응급 평가; 자가 교정 금지')
     if tls and aki == 3 and k is not None and k >= 6:
