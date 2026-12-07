@@ -579,6 +579,31 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
 ensure_onco_drug_db(DRUG_DB)
 ONCO = build_onco_map() or {}
 
+def _age_value(raw, unit):
+    import math
+    try:
+        n = float(raw)
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(n) or n < 0 or unit not in ("일", "개월", "세"):
+        return None
+    if unit != "세" and not n.is_integer():
+        return None
+    if n > {"일": 43830, "개월": 1440, "세": 120}[unit]:
+        return None
+    return n / {"일": 365.25, "개월": 12, "세": 1}[unit]
+
+
+def _age_label(state, key):
+    if not state.get(key("p1_age_confirm")):
+        return "미확인"
+    raw = state.get(key("age_entry_saved"))
+    unit = state.get(key("age_unit_saved"))
+    if _age_value(raw, unit) is not None:
+        return ("생후 " if unit != "세" else "") + f"{float(raw):g}{unit}"
+    return "미확인"
+
+
 # ---------- Sidebar ----------
 with st.sidebar:
     st.header("프로필")
@@ -620,17 +645,27 @@ with st.sidebar:
     else:
         st.caption(f"PIN 인증됨 · 유효 시간 남음 ≈ {int(pin_timeout_min)}분")
     st.subheader("연령/모드")
-    age_years = st.number_input(
-        "나이(년)",
-        min_value=0.0,
-        max_value=120.0,
-        value=_safe_float(st.session_state.get(wkey("age_years"), 0.0), 0.0),
-        step=0.5,
-        key=wkey("age_years_num"),
-    )
+    _old_age = st.session_state.get(wkey("age_years"))
+    _old_confirm = bool(st.session_state.get(wkey("p1_age_confirm")))
+    _saved_unit = st.session_state.get(wkey("age_unit_saved"), "세")
+    _saved_raw = st.session_state.get(wkey("age_entry_saved"), str(_old_age) if _old_confirm or (_old_age is not None and _old_age != 0) else "")
+    _units = ["일", "개월", "세"]
+    def _reset_age_unit():
+        st.session_state.pop(wkey("age_entry_v2_" + st.session_state[wkey("age_unit_v2")]), None)
+        st.session_state[wkey("p1_age_confirm")] = False
+    _unit = st.radio("나이 단위", _units, index=_units.index(_saved_unit), horizontal=True, key=wkey("age_unit_v2"), on_change=_reset_age_unit)
+    _raw = st.text_input("나이", value=_saved_raw if _unit == _saved_unit else "", key=wkey("age_entry_v2_" + _unit), placeholder="예: 14", help="신생아는 일, 영아는 개월, 그 외는 세로 입력하세요. 생후 0일도 입력 가능합니다.")
+    _parsed_age = _age_value(_raw, _unit)
+    if (_raw, _unit) != (_saved_raw, _saved_unit) or _parsed_age is None:
+        st.session_state[wkey("p1_age_confirm")] = False
+    st.session_state[wkey("age_entry_saved")] = _raw
+    st.session_state[wkey("age_unit_saved")] = _unit
+    if _parsed_age is None and _raw.strip():
+        st.warning("나이를 확인해 주세요. 일·개월은 정수로 입력하세요.")
+    age_years = _parsed_age if _parsed_age is not None else 0.0
     st.session_state[wkey("age_years")] = age_years
     from renal_guard import render_profile, profile as renal_profile, evaluate as renal_evaluate, summary as renal_summary
-    render_profile(st,wkey)
+    render_profile(st,wkey, age_valid=_parsed_age is not None)
     auto_peds = age_years < 18.0
     manual_override = st.checkbox("소아/성인 수동 선택", value=False, key=wkey("mode_override"))
     if manual_override:
@@ -2189,7 +2224,7 @@ with t_peds:
         from emergency_engine import assess_pediatric
         risk_badge, risk_message, risk_reasons = assess_pediatric(
             fever=fever, max_temp=max_temp, anc=anc_val,
-            age_years=st.session_state.get(wkey("age_years")),
+            age_years=st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None,
             oncology={"예": True, "아니오": False}.get(oncology_context),
             persistent_vomit=persistent_vomit, oliguria=oliguria, petechiae=petechiae,
             red_seizure=red_seizure, red_bloodstool=red_bloodstool,
@@ -2790,10 +2825,10 @@ def _build_hospital_summary(triage):
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
     _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
     vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
-    _age_label = f"{_age}세" if number(_age) is not None else "미확인"
+    _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
     timeline_line = "; ".join(treatment_timeline()) or "미확인"
-    return f"나이:{_age_label} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    return f"나이:{_age_text} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -3101,7 +3136,7 @@ with t_report:
         if sec_profile:
             lines.append("## 프로필/활력/모드")
             lines.append("- 환자 식별정보: 개인정보 보호를 위해 제외")
-            lines.append(f"- 나이(년): {age_years}")
+            lines.append(f"- 나이: {_age_label(st.session_state, wkey)}")
             lines.append(f"- 모드: {'소아' if is_peds else '성인'}")
             lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
             lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")

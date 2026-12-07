@@ -90,12 +90,12 @@ def summary(result):
     labels = {"weight_kg":"체중(kg)","height_cm":"신장(cm)","baseline_weight_kg":"기저 체중(kg)","weight_change_kg":"체중 변화(kg)","weight_change_pct":"체중 변화율(%)", "baseline_cr_mg_dl":"기저 Cr(mg/dL)","current_cr_mg_dl":"현재 Cr(mg/dL)","cr_elapsed_h":"Cr 검사 간격(h)","cr_ratio":"Cr 상승 배수","cr_delta_mg_dl":"Cr 변화량(mg/dL)","urine_total_ml":"소변량(mL)","urine_duration_h":"소변 측정시간(h)","AKI_cr_stage":"Cr 기준 AKI 단계","AKI_urine_stage":"소변량 기준 AKI 단계","BSA_m2":"체표면적(m²)","BMI":"체질량지수(kg/m²)","eGFR":"추정 eGFR(mL/min/1.73m²)","urine_ml_kg_h":"시간당 체중별 소변량(mL/kg/h)","AKI_stage":"통합 AKI 단계"}
     return [f"{labels.get(k,k)}: {v:.6g}" for k,v in result.items() if k not in ("flags","notes") and v is not None] + result["flags"] + result["notes"]
 
-def render_profile(st,wkey):
+def render_profile(st,wkey,age_valid=True):
     st.subheader("실측 신체정보")
     for k,label in (("weight","실측 체중(kg)"),("height","실측 신장(cm)"),("baseline_weight","기저 체중(kg, 선택)")):
         st.text_input(label,key=wkey("p1_"+k),placeholder="미입력")
     st.selectbox("eGFR 공식 성별 변수",["미확인","female","male"],key=wkey("p1_sex"))
-    st.checkbox("위 나이 확인 완료",key=wkey("p1_age_confirm"))
+    st.checkbox("위 나이 확인 완료",key=wkey("p1_age_confirm"),disabled=not age_valid)
     st.caption("BSA/BMI 참고용; 소아 BMI 백분위 미평가. 항암 용량 자동 계산 없음.")
 
 def render_renal(st,wkey,age,cr):
