@@ -99,11 +99,16 @@ def render(st,onco,db,label):
             else: st.caption('관리자 비밀번호를 입력하세요.')
         else:
             st.success('입력 확인 — 관리자 인증 완료')
-            st.caption(f'CASES300-V2 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
-            # Keep the selector outside nested expanders (older Streamlit rejects nesting).
-            if ss.get('__synthetic_case') not in CASES:
-                ss.pop('__synthetic_case', None)
-            case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
+            # Versioned widget key avoids stale V1/V2 selection state.
+            st.caption('CASES300-V2.2 — 선택 UI 패치')
+            try:
+                case=st.selectbox('가상환자 선택', options=list(CASES), index=0,
+                                  format_func=lambda k: k+' — '+CASES.get(k,k),
+                                  key='__synthetic_case_v22')
+            except Exception as exc:
+                st.error('가상환자 선택 UI 오류: '+type(exc).__name__+' — '+str(exc))
+                return ss.get('__synthetic_profile')
+            st.caption(f'등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
                 clear(st)
