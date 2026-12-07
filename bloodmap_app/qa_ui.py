@@ -34,7 +34,7 @@ class UIRegression(unittest.TestCase):
         self.widget('radio', 'age_unit_v2').set_value('세')
         self.run_app()
         self.text('age_entry_v2_세', 45)
-        for key, value in {'cur_temp':36.8,'cur_hr':80,'vital_sbp':120,
+        for key, value in {'cur_temp':36.8,'cur_hr':75,'vital_sbp':115,
                            'vital_dbp':80,'vital_rr':18,'vital_crt':2,
                            'vital_spo2':spo2}.items():
             self.text(key, value)
