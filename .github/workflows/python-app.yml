@@ -40,4 +40,7 @@ jobs:
 
       - name: Run BloodMap UI QA
         run: python qa_ui.py
+
+      - name: Run BloodMap Trend QA
+        run: python qa_trend.py
        
