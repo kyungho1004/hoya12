@@ -4024,3 +4024,8 @@ def _load_local_module2(mod_name: str, candidates):
             if m:
                 return m, used
     return None, None
+
+
+# P1-TEST-PATIENT-01: isolated synthetic engine preview.
+from test_patient import render as _render_synthetic_lab
+_render_synthetic_lab(st)
