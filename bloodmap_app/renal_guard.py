@@ -31,8 +31,32 @@ def positive(v):
     n = number(v)
     return n if n is not None and n > 0 else None
 
+def parse_age(raw, unit):
+    if isinstance(raw, bool): return None
+    try:
+        n = float(raw)
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(n) or n < 0 or unit not in ("일", "개월", "세"):
+        return None
+    if unit != "세" and not n.is_integer():
+        return None
+    if n > {"일": 43830, "개월": 1440, "세": 120}[unit]:
+        return None
+    return n / {"일": 365.25, "개월": 12, "세": 1}[unit]
+
+
+def confirmed_age(state, key):
+    # Saved raw input is authoritative; never resurrect a cleared age.
+    if key("age_entry_saved") in state:
+        return parse_age(state.get(key("age_entry_saved")), state.get(key("age_unit_saved")))
+    return parse_age(state.get(key("age_years")), "세")
+
 def profile(st, wkey):
-    return {k: st.session_state.get(wkey("p1_"+k)) for k in ("weight","height","baseline_weight","sex","age_confirm","baseline_cr","cr_hours","urine","urine_hours","stable","same_interval")}
+    result = {k: st.session_state.get(wkey("p1_"+k)) for k in ("weight","height","baseline_weight","sex","age_confirm","baseline_cr","cr_hours","urine","urine_hours","stable","same_interval")}
+
+    result["age_confirm"] = confirmed_age(st.session_state, wkey) is not None
+    return result
 
 def evaluate(p, age, cr):
     w,h,b,dt = [positive(p.get(k)) for k in ("weight","height","baseline_cr","cr_hours")]

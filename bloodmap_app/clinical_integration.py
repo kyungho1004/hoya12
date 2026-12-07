@@ -138,6 +138,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if input_errors:
         severity = max(severity, 1)
         reasons.extend(input_errors)
+    from renal_guard import confirmed_age
     symptoms = symptoms or {}
     failures = []
     def run(name, fn, default):
@@ -171,11 +172,11 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if cf: raise_to(2, ['Hard Stop: '+f for f in cf])
     def renal_eval():
         from renal_guard import profile, evaluate
-        return evaluate(profile(st,wkey), st.session_state.get(wkey('age_years')), labs.get('Cr'))
+        return evaluate(profile(st,wkey), confirmed_age(st.session_state, wkey), labs.get('Cr'))
     renal = run('신기능/AKI', renal_eval, {})
     aki = renal.get('AKI_stage')
     if aki: raise_to(2 if aki>=2 else 1, renal.get('flags', []))
-    renal_age = st.session_state.get(wkey('age_years')) if st.session_state.get(wkey('p1_age_confirm')) else None
+    renal_age = confirmed_age(st.session_state, wkey)
     renal_severity, renal_notes = run('신기능 이상 선별', lambda: renal_risk_screen(labs, renal_age, symptoms), (0, []))
     if aki:
         renal_notes = [r.replace('기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님', '즉시 의료진 평가 필요; AKI 단계는 별도 KDIGO 평가 참조') for r in renal_notes]
@@ -183,7 +184,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     def vitals():
         from bloodmap_vital_p0 import vital_inputs, vital_screen
         from emergency_engine import number
-        age = st.session_state.get(wkey('age_years')) if st.session_state.get(wkey('p1_age_confirm')) else None
+        age = confirmed_age(st.session_state, wkey)
         return vital_screen(vital_inputs(st,wkey),age,hr,temp,symptoms,critical.get('lactate'),aki,any('DIC' in f for f in cf),fn)
     v = run('활력징후', vitals, {})
     raise_to(v.get('severity',0),v.get('notes',[]))

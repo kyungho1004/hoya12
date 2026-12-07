@@ -579,29 +579,14 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
 ensure_onco_drug_db(DRUG_DB)
 ONCO = build_onco_map() or {}
 
-def _age_value(raw, unit):
-    import math
-    try:
-        n = float(raw)
-    except (ValueError, TypeError):
-        return None
-    if not math.isfinite(n) or n < 0 or unit not in ("일", "개월", "세"):
-        return None
-    if unit != "세" and not n.is_integer():
-        return None
-    if n > {"일": 43830, "개월": 1440, "세": 120}[unit]:
-        return None
-    return n / {"일": 365.25, "개월": 12, "세": 1}[unit]
-
+from renal_guard import parse_age as _age_value, confirmed_age
 
 def _age_label(state, key):
-    if not state.get(key("p1_age_confirm")):
-        return "미확인"
-    raw = state.get(key("age_entry_saved"))
-    unit = state.get(key("age_unit_saved"))
-    if _age_value(raw, unit) is not None:
-        return ("생후 " if unit != "세" else "") + f"{float(raw):g}{unit}"
-    return "미확인"
+    age = confirmed_age(state, key)
+    if age is None: return "미확인"
+    raw = state.get(key("age_entry_saved"), age)
+    unit = state.get(key("age_unit_saved"), "세")
+    return ("생후 " if unit != "세" else "") + f"{float(raw):g}{unit}"
 
 
 # ---------- Sidebar ----------
@@ -646,10 +631,11 @@ with st.sidebar:
         st.caption(f"PIN 인증됨 · 유효 시간 남음 ≈ {int(pin_timeout_min)}분")
     st.subheader("연령/모드")
     _old_age = st.session_state.get(wkey("age_years"))
-    _old_confirm = bool(st.session_state.get(wkey("p1_age_confirm")))
+    _old_confirm = confirmed_age(st.session_state, wkey) is not None
     _saved_unit = st.session_state.get(wkey("age_unit_saved"), "세")
     _saved_raw = st.session_state.get(wkey("age_entry_saved"), str(_old_age) if _old_confirm and _old_age is not None else "")
     _units = ["일", "개월", "세"]
+    if _saved_unit not in _units: _saved_unit = "세"
     def _reset_age_unit():
         st.session_state.pop(wkey("age_entry_v2_" + st.session_state[wkey("age_unit_v2")]), None)
         st.session_state[wkey("p1_age_confirm")] = False
@@ -661,7 +647,7 @@ with st.sidebar:
     st.session_state[wkey("age_unit_saved")] = _unit
     if _parsed_age is None and _raw.strip():
         st.warning("나이를 확인해 주세요. 일·개월은 정수로 입력하세요.")
-    age_years = _parsed_age if _parsed_age is not None else 0.0
+    age_years = _parsed_age
     st.session_state[wkey("age_years")] = _parsed_age
     from renal_guard import render_profile, profile as renal_profile, evaluate as renal_evaluate, summary as renal_summary
     st.caption("평가 적용 나이: " + _age_label(st.session_state, wkey))
@@ -916,7 +902,7 @@ with t_vitals:
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
     from bloodmap_vital_p0 import render_independent_triage
-    render_independent_triage(st, wkey, age_years if renal_profile(st,wkey).get("age_confirm") else None, hr, temp)
+    render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
 
 
 # [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
@@ -2224,7 +2210,7 @@ with t_peds:
         from emergency_engine import assess_pediatric
         risk_badge, risk_message, risk_reasons = assess_pediatric(
             fever=fever, max_temp=max_temp, anc=anc_val,
-            age_years=st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None,
+            age_years=confirmed_age(st.session_state, wkey),
             oncology={"예": True, "아니오": False}.get(oncology_context),
             persistent_vomit=persistent_vomit, oliguria=oliguria, petechiae=petechiae,
             red_seizure=red_seizure, red_bloodstool=red_bloodstool,
@@ -2356,7 +2342,7 @@ with t_peds:
     render_interval_clock(st,wkey)
     wt = positive(renal_profile(st,wkey).get("weight"))
     st.caption(f"공통 프로필 실측 체중: {wt:g} kg" if wt else "실측 체중 미입력 — 사이드바에서 입력")
-    if wt and renal_profile(st,wkey).get("age_confirm") and 0 <= st.session_state.get(wkey("age_years"),0)<18:
+    if wt and confirmed_age(st.session_state, wkey) is not None and confirmed_age(st.session_state, wkey)<18:
         render_review(st,wkey,wt)
     st.session_state[wkey("wt_peds")] = wt
     if False:  # P0 safety hold: retain legacy code for reviewed reactivation
@@ -2823,7 +2809,7 @@ def _build_hospital_summary(triage):
         if oral not in risk_line: risk_line = oral + " · " + risk_line
     renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
-    _age = st.session_state.get(wkey("age_years")) if renal_profile(st,wkey).get("age_confirm") else None
+    _age = confirmed_age(st.session_state, wkey)
     vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
     _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
@@ -2851,7 +2837,7 @@ with t_report:
     diets = lab_diet_guides(labs, heme_flag=(group == "혈액암"))
     temp = st.session_state.get(wkey("cur_temp"))
     hr = st.session_state.get(wkey("cur_hr"))
-    age_years = _safe_float(st.session_state.get(wkey("age_years")), 0.0)
+    age_years = confirmed_age(st.session_state, wkey)
     is_peds = bool(st.session_state.get(wkey("is_peds"), False))
 
     sym_map = {
@@ -3143,7 +3129,7 @@ with t_report:
             lines.append("")
         from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
         lines.append("## 추가 활력징후")
-        lines.extend("- "+x for x in vital_summary(vital_screen(vital_inputs(st,wkey),age_years if renal_profile(st,wkey).get("age_confirm") else None,hr,temp,{})))
+        lines.extend("- "+x for x in vital_summary(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{})))
         lines.append("")
         lines.append("## 신체정보 / 신장기능")
         lines.extend("- "+x for x in renal_summary(renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))))
