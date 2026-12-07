@@ -37,5 +37,6 @@ jobs:
 
       - name: Run BloodMap QA
         run: python qa_regression.py
-          - name: Run BloodMap UI QA
+      - name: Run BloodMap UI QA
         run: python qa_ui.py
+       
