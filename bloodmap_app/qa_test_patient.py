@@ -24,4 +24,28 @@ class SyntheticQA(unittest.TestCase):
         r=evaluate_case(fixture('TEST095')); self.assertEqual(r['severity'],3); self.assertEqual(r['ISTH'],8)
     def test_aki(self): self.assertEqual(evaluate_case(fixture('TEST099'))['renal']['AKI_stage'],3)
     def test_tls(self): self.assertEqual(evaluate_case(fixture('TEST100'))['severity'],3)
+class ButtonRestoreQA(unittest.TestCase):
+    def test_old_snapshot(self):
+        from test_patient import clear, _ACTION_KEYS
+        from types import SimpleNamespace
+        original = 'real#1234'
+        snapshot = {original+':'+k: False for k in _ACTION_KEYS}
+        snapshot.update({original+':stx:chip:coag': True, original+':stx:fav:coag': False,
+                         original+':ANC': '180', original+':vital_fever_history': True})
+        state = {'__synthetic_profile':'synthetic', '__synthetic_original':original,
+                 '__synthetic_snapshot':snapshot, 'synthetic:ANC':'50'}
+        clear(SimpleNamespace(session_state=state))
+        self.assertEqual(state[original+':ANC'], '180')
+        self.assertIs(state[original+':vital_fever_history'], True)
+        self.assertNotIn('synthetic:ANC', state)
+        for k in snapshot:
+            if k not in (original+':ANC', original+':vital_fever_history'):
+                self.assertNotIn(k, state)
+    def test_snapshot_filter(self):
+        from test_patient import _restorable
+        self.assertFalse(_restorable('real:btn_fb_save','real'))
+        self.assertFalse(_restorable('real:stx:chip:coag','real'))
+        self.assertTrue(_restorable('real:p1_stable','real'))
+        self.assertFalse(_restorable('other:ANC','real'))
+
 if __name__=='__main__': unittest.main(verbosity=2)
