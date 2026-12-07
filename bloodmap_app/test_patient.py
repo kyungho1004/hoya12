@@ -54,7 +54,12 @@ def render(st):
         password=st.text_input('실험실 관리자 비밀번호',type='password',key='__synthetic_admin_password')
         if not authorized(password,secret):
             st.session_state.pop('__synthetic_loaded',None)
-            st.caption('ADMIN_PASS 인증 필요'); return
+            if password:
+                st.warning('비밀번호 불일치 또는 관리자 설정 미확인')
+            else:
+                st.caption('관리자 비밀번호를 입력하세요.')
+            return
+        st.success('입력 확인 — 관리자 인증 완료')
         case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
         if st.button('가상환자 자동 불러오기',key='__synthetic_load'): st.session_state['__synthetic_loaded']=case
         if st.button('가상환자 지우기',key='__synthetic_clear'): st.session_state.pop('__synthetic_loaded',None)
