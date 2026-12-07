@@ -59,10 +59,18 @@ class UIRegression(unittest.TestCase):
         self.assertEqual(len(reports), 1, 'Report missing or duplicated')
         return reports[0]
 
+    def assert_limited_report(self):
+        report = self.report()
+        self.assertRegex(report, r'(?m)^- 판정: [^\n]*LEVEL 1 — 주의 및 재평가$')
+        for reason in ('eGFR 산출 보류', 'AKI 미평가/평가 제한',
+                       'ISTH DIC 점수 미평가/평가 제한'):
+            self.assertIn(reason, report)
+        self.assertNotRegex(report, r'(?m)^- 판정: [^\n]*LEVEL [23]')
+
     def test_normal_adult(self):
         self.adult()
         self.independent_level(0)
-        self.assertIn('LEVEL 0', self.report())
+        self.assert_limited_report()
 
     def test_bp_screen_boundary(self):
         self.adult(sbp=120, dbp=80)
@@ -78,7 +86,7 @@ class UIRegression(unittest.TestCase):
         self.text('vital_spo2', 98)
         self.run_app()
         self.independent_level(0)
-        self.assertIn('LEVEL 0', self.report())
+        self.assert_limited_report()
 
     def test_recent_fever_fn(self):
         self.adult()
