@@ -3373,6 +3373,10 @@ def render_graph_panel():
         st.info("표시할 항목을 선택하세요.")
         return
 
+    # P1-TREND-01: read-only analysis of the current profile's selected records.
+    from lab_trend import render_trends
+    render_trends(st, df, picks, time_col, mode, wkey)
+
     # 플롯
     if plt is None:
         st.warning("matplotlib이 없어 간단 표로 대체합니다.")
