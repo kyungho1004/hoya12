@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_intentional_failure(self):
+        self.fail("Intentional QA failure test")
+
     def test_source_inventory(self):
         hashes = {}
         for name in REQUIRED:
@@ -124,4 +127,3 @@ class Regression(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
-    raise AssertionError("Intentional QA failure test")
