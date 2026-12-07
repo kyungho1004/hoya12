@@ -600,8 +600,29 @@ def _age_label(state, key):
 
 
 # ---------- Sidebar ----------
-from test_patient import render as _render_synthetic_lab
-_synthetic_profile = _render_synthetic_lab(st, ONCO, DRUG_DB, display_label)
+# Recovery patch: isolate optional administrator laboratory from patient UI.
+_synthetic_profile = None
+with st.sidebar:
+    _lab_enabled = st.checkbox("관리자 가상환자 실험실 사용", value=False, key="__synthetic_enabled_recovery_v1")
+try:
+    from test_patient import render as _render_synthetic_lab, clear as _clear_synthetic_lab
+    if _lab_enabled:
+        _synthetic_profile = _render_synthetic_lab(st, ONCO, DRUG_DB, display_label)
+    else:
+        _clear_synthetic_lab(st)
+except Exception as _lab_error:
+    # Never silently continue with a partially loaded synthetic profile.
+    if st.session_state.get("__synthetic_profile") or str(st.session_state.get("key", "")).startswith("__synthetic_"):
+        try:
+            from test_patient import clear as _clear_synthetic_lab
+            _clear_synthetic_lab(st)
+        except Exception:
+            pass
+        if st.session_state.get("__synthetic_profile") or str(st.session_state.get("key", "")).startswith("__synthetic_"):
+            st.error("가상환자 세션 복구 실패 — 새 브라우저 세션에서 다시 시작하세요.")
+            st.stop()
+    st.sidebar.error("가상환자 실험실 오류 (환자 화면과 분리): " + type(_lab_error).__name__)
+    _synthetic_profile = None
 with st.sidebar:
     st.header("프로필")
     raw_key = st.text_input("별명#PIN (또는 별명만)", value=st.session_state.get("key", "guest#PIN"), key="user_key_raw", disabled=bool(_synthetic_profile))
