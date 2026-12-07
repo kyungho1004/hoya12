@@ -209,6 +209,12 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         if h is not None and not hrlo<=h<=hrhi: flag(1,"연령별 각성 HR 참고범위 이탈 (수면·발열 등 고려)"); tach=h>hrhi
         if r is not None and not rrlo<=r<=rrhi: flag(1,"연령별 RR 참고범위 이탈")
     if s is not None and low is not None and s<low: flag(3,"연령별 수축기 저혈압: 쇼크/관류 저하 즉시 평가")
+    # Conservative screening when an age-specific threshold is unavailable.
+    if s is not None and low is None:
+        if s<60: flag(3,"수축기 혈압이 매우 낮습니다: 연령별 기준 미확인 상태에서도 즉시 119 및 응급 평가 필요")
+        elif s<70: flag(2,"수축기 혈압이 낮을 가능성이 있습니다: 즉시 의료진 평가 및 연령 확인 필요")
+        elif s<90: flag(1,"저혈압 가능성: 연령 확인 및 혈압 재측정 필요")
+        if s<90 and c is not None and c>=3: flag(3,"낮은 혈압 가능성과 말초 관류 저하 동반: 즉시 응급 평가")
     if age is not None and age>=18 and mapv is not None and mapv<65: flag(2,"성인 추정 MAP <65: 관류 평가 필요")
     if o is not None:
         if o<90: flag(3,"SpO₂ <90%: 중증 저산소혈증 위험")
