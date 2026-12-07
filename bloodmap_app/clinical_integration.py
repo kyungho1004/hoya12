@@ -197,13 +197,15 @@ def additional_lab_screen(labs, age=None):
     severity, notes = 0, []
     # Broad screening bands, not neonatal or age-specific reference intervals.
     rules = {
-        'Hb': (11 if child else 12, None, 7, None, '빈혈', 'g/dL'),
+        'Hb': (11 if child else 12, 15 if child else 16, 7, None, '빈혈', 'g/dL'),
         'WBC': (5 if child else 4, 14 if child else 10, 1, 100, '백혈구 이상', '×10³/µL'),
         'PLT': (None, 450 if child else 400, None, None, '혈소판 상승', '×10³/µL'),
         'AST': (None, 50 if child else 40, None, 1000, 'AST 상승', 'U/L'),
         'ALT': (None, 40 if child else 41, None, 1000, 'ALT 상승', 'U/L'),
         'T.B': (None, 1.2, None, 20, '빌리루빈 상승', 'mg/dL'),
-        'Alb': (3.8 if child else 3.5, None, None, None, '알부민 저하', 'g/dL'),
+        'Alb': (3.8 if child else 3.5, 5.4 if child else 5.0, None, None, '알부민 저하', 'g/dL'),
+        'T.P': (6.0 if child else 6.4, 8.0 if child else 8.3, None, None, '총단백 이상', 'g/dL'),
+        # CRP 5 is inclusive per existing app reference; unit must be confirmed.
         'CRP': (None, 5, None, None, '염증수치 상승', '단위 확인'),
         'UA': (None, 8, None, None, '요산 상승', 'mg/dL'),
         'LDH': (None, 1000, None, None, 'LDH 현저 상승', 'U/L'),
@@ -212,8 +214,10 @@ def additional_lab_screen(labs, age=None):
         n = number(labs.get(key))
         if n is None: continue
         urgent = (critical_lo is not None and n < critical_lo) or (critical_hi is not None and n >= critical_hi)
-        abnormal = (lo is not None and n < lo) or (hi is not None and n > hi) or (key == 'UA' and n == 8)
+        abnormal = (lo is not None and n < lo) or (hi is not None and n > hi) or (key == 'UA' and n == 8) or (key == 'LDH' and n == 1000)
         if urgent or abnormal:
+            if key == 'Hb' and hi is not None and n > hi: label = '혈색소 상승'
+            if key == 'Alb' and hi is not None and n > hi: label = '알부민 상승'
             severity = max(severity, 2 if urgent else 1)
             notes.append(f'{label} {key} {n:g} {unit}: '+('즉시 의료진 평가' if urgent else '치료팀에 신속히 문의 및 재검')+'; 연령·검사실 기준 및 임상 상태 확인. 확진 아님.')
     return severity, notes
