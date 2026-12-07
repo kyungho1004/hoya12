@@ -365,4 +365,31 @@ class VitalSafety11QA(unittest.TestCase):
                 self.assertEqual(r,legacy(v,12,hr,temp,{}))
                 if expected: self.assertTrue(r['notes'])
 
+class VitalSafety12QA(unittest.TestCase):
+    def test_invalid_pairs_and_extremes(self):
+        from bloodmap_vital_p0 import vital_screen, merge_vital_level
+        from emergency_engine import vital_screen as legacy
+        from clinical_integration import severity_of
+        p=fixture('TEST096')
+        for changes,expected in [({'sbp':50,'dbp':65},3),({'sbp':89,'dbp':90},3),({'sbp':105,'dbp':105},1),({'sbp':351},3),({'dbp':251},3),({'crt':121},3),({'spo2':101},1),({},0)]:
+            with self.subTest(changes=changes):
+                v=dict(p['vitals'],**changes)
+                r=vital_screen(v,12,105,36.8,{})
+                self.assertEqual(r['severity'],expected,r)
+                self.assertEqual(r,legacy(v,12,105,36.8,{}))
+                if v['sbp']<=v['dbp'] and v['dbp']<=250:
+                    self.assertIsNone(r['map'])
+                    self.assertNotIn('sbp',r['values'])
+                for base in range(4):
+                    self.assertEqual(severity_of(merge_vital_level(f'LEVEL {base}',[],r)[0]),max(base,expected))
+    def test_independent_symptoms(self):
+        from bloodmap_vital_p0 import independent_triage
+        from clinical_integration import severity_of
+        p=fixture('TEST096')
+        for sym,expected in [({'chest_pain':True},2),({'dyspnea':True},2),({'dyspnea':True,'confusion':True},3),({},0)]:
+            level,notes,r=independent_triage(p['vitals'],12,105,36.8,sym)
+            self.assertEqual(severity_of(level),expected,notes)
+        level,notes,r=independent_triage(dict(p['vitals'],spo2=92),12,105,36.8,{'dyspnea':True})
+        self.assertEqual(severity_of(level),3)
+
 if __name__=='__main__': unittest.main(verbosity=2)
