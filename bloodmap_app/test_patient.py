@@ -47,28 +47,63 @@ def evaluate_case(p):
     db={}; ensure_onco_drug_db(db)
     return dict(level=LABELS[severity],severity=severity,notes=list(dict.fromkeys(hard+vital['notes']+r['flags']+[n for _,ns in checks for n in ns])),renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))
 
-def render(st):
+def input_values(case, onco, db, label):
+    p=fixture(case)
+    group=next((g for g, ds in onco.items() if p['diagnosis'] in ds),None)
+    if group is None: raise ValueError('Synthetic diagnosis missing')
+    drugs=[label(k,db) for k in p['drugs'] if k in db]
+    if len(drugs)!=len(p['drugs']): raise ValueError('Synthetic drug missing')
+    d={k:str(v) for k,v in p['labs'].items()}
+    d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),onco_group_manual_v1=group,onco_disease_manual_v1=p['diagnosis'],dx_manual_group_context=group,chemo_show_all=True,chemo_dx_context=(group,p['diagnosis']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if case!='TEST096' else '아니오')
+    d['age_entry_v2_세']=str(p['age'])
+    for k,v in p['renal'].items(): d['p1_'+k]=v if isinstance(v,(bool,str)) else str(v)
+    for k,v in p['vitals'].items(): d['vital_'+k]=v if isinstance(v,(bool,str)) else str(v)
+    for k,v in p['symptoms'].items(): d['sym_'+k]=v
+    if p['special']:
+        d['stx:selected']=['coag','lactate']; d['stx:selected:widget']=['coag','lactate']
+        for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
+    return d,drugs
+
+def render(st,onco,db,label):
+    import secrets
+    ss=st.session_state
     with st.sidebar.expander('관리자 전용 가상환자 실험실'):
         try: secret=st.secrets.get('ADMIN_PASS','')
         except Exception: secret=''
         password=st.text_input('실험실 관리자 비밀번호',type='password',key='__synthetic_admin_password')
-        if not authorized(password,secret):
-            st.session_state.pop('__synthetic_loaded',None)
-            if password:
-                st.warning('비밀번호 불일치 또는 관리자 설정 미확인')
-            else:
-                st.caption('관리자 비밀번호를 입력하세요.')
-            return
-        st.success('입력 확인 — 관리자 인증 완료')
-        case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
-        if st.button('가상환자 자동 불러오기',key='__synthetic_load'): st.session_state['__synthetic_loaded']=case
-        if st.button('가상환자 지우기',key='__synthetic_clear'): st.session_state.pop('__synthetic_loaded',None)
-        loaded=st.session_state.get('__synthetic_loaded')
-    if not loaded: return
-    p=fixture(loaded)
-    st.subheader('🧪 가상환자 전용 실험실 — '+loaded)
-    st.warning('합성 데이터 전용. 실제 환자 입력·보고서·QR·그래프·케어로그와 분리된 엔진 미리보기입니다. 전체 앱 UI 검증을 대체하지 않습니다.')
-    with st.expander('자동 입력된 가상환자 데이터',expanded=True): st.json(p)
-    result=evaluate_case(p)
-    st.write('가상환자 엔진 선별 결과: '+result['level'])
-    st.json(result)
+        ok=authorized(password,secret)
+        if not ok:
+            if password: st.warning('비밀번호 불일치 또는 관리자 설정 미확인')
+            else: st.caption('관리자 비밀번호를 입력하세요.')
+        else:
+            st.success('입력 확인 — 관리자 인증 완료')
+            case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
+            if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
+                values,drugs=input_values(case,onco,db,label)
+                clear(st)
+                profile='__synthetic_'+secrets.token_hex(16)
+                ss['__synthetic_original']=ss.get('key','guest#PIN')
+                original=ss['__synthetic_original']
+                ss['__synthetic_snapshot']={k:deepcopy(ss[k]) for k in list(ss.keys()) if str(k).startswith(original+':')}
+                ss['__synthetic_profile']=profile
+                ss['__synthetic_loaded']=case
+                ss['__synthetic_drugs']=drugs
+                for k,v in values.items(): ss[profile+':'+k]=v
+            if st.button('가상환자 지우기 / 실제 환자로 복귀',key='__synthetic_clear'): clear(st)
+        if not ok: clear(st)
+    if ss.get('__synthetic_profile'):
+        st.warning('🧪 가상환자 전용 — '+ss['__synthetic_loaded']+' / 실제 진료 사용 금지 / 외부 기록 저장 차단')
+    return ss.get('__synthetic_profile')
+
+def clear(st):
+    ss=st.session_state
+    profile=ss.pop('__synthetic_profile',None)
+    if profile:
+        for k in list(ss.keys()):
+            if str(k).startswith(profile+':'): ss.pop(k,None)
+        for k in ('weights','_lab_history_by_profile','_graph_storage_ids'):
+            if isinstance(ss.get(k),dict): ss[k].pop(profile,None)
+        ss['key']=ss.pop('__synthetic_original','guest#PIN')
+        for k,v in ss.pop('__synthetic_snapshot',{}).items(): ss[k]=v
+        for k in ('chemo_keys','onco_group','onco_disease','dx_disp','recs_by_dx','special_interpretations'): ss.pop(k,None)
+    ss.pop('__synthetic_loaded',None); ss.pop('__synthetic_drugs',None)
