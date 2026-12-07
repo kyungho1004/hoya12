@@ -39,7 +39,7 @@ def evaluate_case(p):
     from renal_guard import evaluate
     from emergency_engine import coagulation_screen, assess
     from bloodmap_vital_p0 import vital_screen
-    from clinical_integration import fever_context, platelet_risk_screen, renal_risk_screen, glucose_risk_screen, tls_risk_screen, critical_electrolytes, LABELS, neutropenia_risk_screen
+    from clinical_integration import fever_context, platelet_risk_screen, renal_risk_screen, glucose_risk_screen, tls_risk_screen, critical_electrolytes, LABELS, neutropenia_risk_screen, additional_lab_screen
     from drug_db import ensure_onco_drug_db
     from drug_toxicity import assess as toxicity
     l=p['labs']; a=p['age']; s=p['symptoms']; v=p['vitals']; r=evaluate(p['renal'],a,l.get('Cr')); aki=r['AKI_stage']
@@ -47,7 +47,7 @@ def evaluate_case(p):
     hard=assess(l,p['temp'],s,p.get('oncology',True))+cf+fn_notes
     vital=vital_screen(v,a,p['hr'],p['temp'],s,p['special'].get('lactate'),aki,any('DIC' in x for x in cf),fn)
     tls=tls_risk_screen(l,a,aki,p['same_day'])
-    checks=[neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2,age=a)]
+    checks=[additional_lab_screen(l,a),neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2,age=a)]
     severity=max([vital['severity'],2 if hard else 0,2 if aki in (2,3) else 1 if aki==1 else 0]+[x[0] for x in checks])
     db={}; ensure_onco_drug_db(db)
     return dict(level=LABELS[severity],severity=severity,notes=list(dict.fromkeys(hard+vital['notes']+r['flags']+[n for _,ns in checks for n in ns])),renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))

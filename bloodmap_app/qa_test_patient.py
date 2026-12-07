@@ -15,7 +15,7 @@ class SyntheticQA(unittest.TestCase):
         from clinical_integration import integrate, severity_of, neutropenia_risk_screen
         from types import SimpleNamespace
         from unittest.mock import patch
-        for anc, expected in [(0,2),(180,2),(499,2),(500,0),(None,0),(-1,0)]:
+        for anc, expected in [(0,2),(180,2),(499,2),(500,1),(None,0),(-1,0)]:
             self.assertEqual(neutropenia_risk_screen({'ANC':anc})[0],expected)
         p=fixture('TEST092')
         state=SimpleNamespace(session_state={'PLT':'25','plt_input_unit_v1':'×10³/µL','p_triage_oncology':'예'})
@@ -241,5 +241,45 @@ class FullElectrolyteQA(unittest.TestCase):
         self.assertEqual(critical_electrolytes({'Mg':.5,'K':6.5},age=12)[0],3)
         self.assertEqual(critical_electrolytes({'P':5},age=12)[0],0)
         self.assertEqual(critical_electrolytes({'P':5},age=40)[0],1)
+
+class ClinicalSafety08QA(unittest.TestCase):
+    def test_report_route_exact_levels(self):
+        import ast
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from clinical_integration import severity_of, plain_reasons
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        db={}; ensure_onco_drug_db(db)
+        d,_=input_values('TEST096',build_onco_map(),db,display_label)
+        tree=ast.parse(Path(__file__).with_name('app.py').read_text())
+        nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('emergency_level','_try_float')]
+        env=dict(st=SimpleNamespace(session_state=d),wkey=lambda k:k,get_weights=lambda:{})
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),'app.py','exec'),env)
+        cases=[('Hb',3,2,'빈혈'),('Hb',6.99,2,'빈혈'),('Hb',7,1,'빈혈'),('Hb',8,1,'빈혈'),('Hb',11,0,None),('Glu',140,0,None),('Glu',140.1,1,'고혈당'),('Glu',249.9,1,'고혈당'),('Glu',250,2,'고혈당'),('Glu',600,2,'고혈당'),('ANC',499,2,'호중구'),('ANC',500,1,'호중구'),('ANC',999,1,'호중구'),('ANC',1000,1,'호중구'),('ANC',1499,1,'호중구'),('ANC',1500,0,None),('WBC',.1,2,'백혈구'),('WBC',200,2,'백혈구'),('PLT',1000,1,'혈소판 상승'),('AST',1000,2,'AST'),('ALT',1000,2,'ALT'),('T.B',20,2,'빌리루빈'),('Alb',1,1,'알부민'),('CRP',100,1,'염증수치'),('UA',15,1,'요산'),('LDH',5000,1,'LDH'),('K',6.8,3,'칼륨'),('iCa',1.59,1,'칼슘')]
+        with patch.dict('sys.modules',{'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for key,value,expected,warning in cases:
+                with self.subTest(key=key,value=value):
+                    labs=fixture('TEST096')['labs']; labs[key]=value
+                    level,notes,_=env['emergency_level'](labs,36.8,105,{})
+                    self.assertEqual(severity_of(level),expected,notes)
+                    if warning:
+                        self.assertTrue(any(warning in n for n in notes),notes)
+                        self.assertTrue(any(warning in n for n in plain_reasons(notes)),notes)
+            level,notes,_=env['emergency_level'](fixture('TEST096')['labs'],36.8,105,{})
+            self.assertEqual(severity_of(level),0)
+    def test_failure_and_wording(self):
+        from unittest.mock import patch
+        from emergency_engine import enforce_electrolyte_floor
+        from clinical_integration import severity_of, critical_electrolytes, plain_reasons
+        for k,expected in [(4.1,2),(6,2),(6.8,3)]:
+            with patch('clinical_integration.critical_electrolytes',side_effect=RuntimeError):
+                level,notes=enforce_electrolyte_floor('LEVEL 0',[],{'K':k},12)
+                self.assertEqual(severity_of(level),expected)
+        for base in range(4):
+            level,_=enforce_electrolyte_floor(f'LEVEL {base}',[],{'K':4.1},12)
+            self.assertEqual(severity_of(level),base)
+        self.assertTrue(any('자가 교정 금지' in n for n in plain_reasons(critical_electrolytes({'K':6.8})[1])))
 
 if __name__=='__main__': unittest.main(verbosity=2)
