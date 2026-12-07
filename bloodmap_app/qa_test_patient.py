@@ -282,4 +282,42 @@ class ClinicalSafety08QA(unittest.TestCase):
             self.assertEqual(severity_of(level),base)
         self.assertTrue(any('자가 교정 금지' in n for n in plain_reasons(critical_electrolytes({'K':6.8})[1])))
 
+class ResidualSafety09QA(unittest.TestCase):
+    def test_reference_boundaries(self):
+        from clinical_integration import additional_lab_screen
+        for age, bands in [(12, {'Hb':(11,15),'Alb':(3.8,5.4),'T.P':(6,8)}),(40,{'Hb':(12,16),'Alb':(3.5,5),'T.P':(6.4,8.3)})]:
+            for key,(lo,hi) in bands.items():
+                for value,expected in [(lo-.01,1),(lo,0),(lo+.01,0),(hi-.01,0),(hi,0),(hi+.01,1)]:
+                    with self.subTest(age=age,key=key,value=value):
+                        self.assertEqual(additional_lab_screen({key:value},age)[0],expected)
+    def test_actual_route_and_lock(self):
+        import ast
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from clinical_integration import severity_of, integrate, plain_reasons
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        db={}; ensure_onco_drug_db(db)
+        state,_=input_values('TEST096',build_onco_map(),db,display_label)
+        st=SimpleNamespace(session_state=state)
+        tree=ast.parse(Path(__file__).with_name('app.py').read_text())
+        nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('emergency_level','_try_float')]
+        env=dict(st=st,wkey=lambda k:k,get_weights=lambda:{})
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),'app.py','exec'),env)
+        cases=[('Hb',20,1,'혈색소 상승'),('Alb',7,1,'알부민 상승'),('T.P',2,1,'총단백'),('T.P',9,1,'총단백'),('LDH',999.9,0,None),('LDH',1000,1,'LDH'),('LDH',1000.1,1,'LDH'),('CRP',4.99,0,None),('CRP',5,0,None),('CRP',5.01,1,'염증수치')]
+        with patch.dict('sys.modules',{'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for key,value,expected,warning in cases:
+                with self.subTest(key=key,value=value):
+                    labs=fixture('TEST096')['labs']; labs[key]=value
+                    level,notes,_=env['emergency_level'](labs,36.8,105,{})
+                    self.assertEqual(severity_of(level),expected,notes)
+                    if warning: self.assertTrue(any(warning in n for n in plain_reasons(notes)),notes)
+                    for base in range(4):
+                        level,notes=integrate(f'LEVEL {base}',[],labs,36.8,105,{},st,lambda k:k)
+                        self.assertEqual(severity_of(level),max(base,expected),notes)
+                        self.assertFalse(any('평가 오류:' in n for n in notes))
+            level,notes,_=env['emergency_level'](fixture('TEST096')['labs'],36.8,105,{})
+            self.assertEqual(severity_of(level),0)
+
 if __name__=='__main__': unittest.main(verbosity=2)
