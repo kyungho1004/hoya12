@@ -130,6 +130,14 @@ def fever_context(labs, temp, recent_fever, oncology):
     return fn, notes
 
 
+def neutropenia_risk_screen(labs):
+    """BloodMap conservative safety floor, not a diagnosis of FN."""
+    from emergency_engine import number
+    anc = number(labs.get('ANC'))
+    if anc is not None and 0 <= anc < 500:
+        return 2, ['중증 호중구감소(ANC<500): 발열 여부와 별개로 치료팀에 즉시 연락하여 평가 필요; FN 확진 아님']
+    return 0, []
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -150,6 +158,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         nonlocal severity
         severity = max(severity, n)
         reasons.extend(messages)
+    raise_to(*neutropenia_risk_screen(labs))
     plt_severity, plt_notes = run('혈소판 위험 선별', lambda: platelet_risk_screen(labs, st.session_state.get(wkey('PLT')), st.session_state.get(wkey('plt_input_unit_v1'))), (0, []))
     raise_to(plt_severity, plt_notes)
     if any(r.startswith('중증 저혈소판증 경보:') for r in plt_notes):

@@ -11,6 +11,19 @@ class SyntheticQA(unittest.TestCase):
             self.assertEqual(d["age_entry_v2_세"],"12")
             self.assertEqual(d["p1_weight"],"38")
             self.assertTrue(drugs)
+    def test_production_neutropenia_floor(self):
+        from clinical_integration import integrate, severity_of, neutropenia_risk_screen
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        for anc, expected in [(0,2),(180,2),(499,2),(500,0),(None,0),(-1,0)]:
+            self.assertEqual(neutropenia_risk_screen({'ANC':anc})[0],expected)
+        p=fixture('TEST092')
+        state=SimpleNamespace(session_state={'PLT':'25','plt_input_unit_v1':'×10³/µL','p_triage_oncology':'예'})
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for base in (1,3):
+                level, notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],{},state,lambda k:k)
+                self.assertEqual(severity_of(level),max(base,2))
+                self.assertTrue(any('중증 호중구감소' in n for n in notes))
     def test_auth(self):
         self.assertFalse(authorized('', '')); self.assertFalse(authorized('wrong','secret')); self.assertTrue(authorized('secret','secret'))
     def test_isolation(self):
