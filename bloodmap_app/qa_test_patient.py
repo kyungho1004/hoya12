@@ -97,7 +97,7 @@ class ExpandedQA(unittest.TestCase):
 class HypokalemiaQA(unittest.TestCase):
     def test_boundaries(self):
         from clinical_integration import critical_electrolytes
-        for k, expected in [(None,0),('',0),(-1,0),(2.49,2),(2.5,1),(2.51,1),(3,1),(3.49,1),(3.5,0),(3.51,0),(6,2),(6.5,3)]:
+        for k, expected in [(None,0),('',0),(-1,0),(2.49,2),(2.5,2),(2.51,2),(2.79,2),(2.8,1),(2.81,1),(3,1),(3.49,1),(3.5,0),(3.51,0),(6,2),(6.5,3)]:
             with self.subTest(k=k):
                 level, notes=critical_electrolytes({'K':k})
                 self.assertEqual(level,expected)
@@ -186,5 +186,60 @@ class SodiumQA(unittest.TestCase):
                         else: self.assertFalse(any('나트륨 이상' in n for n in notes))
         self.assertEqual(critical_electrolytes({'Na':147,'K':6.5})[0],3)
         self.assertEqual(critical_electrolytes({'Na':75,'K':3})[0],3)
+
+class IonizedCalciumQA(unittest.TestCase):
+    def test_boundaries_and_integration(self):
+        from clinical_integration import critical_electrolytes, integrate, severity_of
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        p=fixture('TEST096'); d,_=input_values('TEST096',build_onco_map(),db,display_label)
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for ica,expected in [(0.89, 2), (0.9, 1), (0.91, 1), (1.119, 1), (1.12, 0), (1.121, 0), (1.3, 0), (1.319, 0), (1.32, 0), (1.321, 1), (1.59, 1), (1.599, 1), (1.6, 2), (1.601, 2)] + [(1.18,0)]:
+                with self.subTest(ica=ica):
+                    self.assertEqual(critical_electrolytes({'iCa':ica})[0],expected)
+                    p['labs']['iCa']=ica; d['iCa']=str(ica)
+                    for base in (0,2,3):
+                        level,notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=d),lambda k:k)
+                        self.assertEqual(severity_of(level),max(base,expected),notes)
+                        self.assertFalse(any('평가 오류:' in n for n in notes))
+                        self.assertEqual(any('이온화 칼슘 이상 주의' in n for n in notes),expected==1)
+        self.assertEqual(critical_electrolytes({'iCa':1.4,'K':6.5})[0],3)
+        self.assertEqual(critical_electrolytes({'iCa':1.0,'Na':75})[0],3)
+
+class FullElectrolyteQA(unittest.TestCase):
+    def test_full_boundaries(self):
+        from clinical_integration import critical_electrolytes, integrate, severity_of
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        bands={'Ca':(7,8.8,10.8,12.5),'Mg':(1.2,1.7,2.4,4.8),'P':(1,4,6.5,10),'Cl':(80,98,107,120),'HCO3':(10,22,29,40)}
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for key,(a,b,c,d) in bands.items():
+                for value,expected in [(a-.01,2),(a,2),(a+.01,1),(b-.01,1),(b,0),(b+.01,0),(c-.01,0),(c,0),(c+.01,1),(d-.01,1),(d,2),(d+.01,2)]:
+                    with self.subTest(key=key,value=value):
+                        p=fixture('TEST096'); state,_=input_values('TEST096',build_onco_map(),db,display_label)
+                        p['labs'][key]=value; state[key]=str(value)
+                        self.assertEqual(critical_electrolytes({key:value},age=12)[0],expected)
+                        for base in (0,2,3):
+                            level,notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],{},SimpleNamespace(session_state=state),lambda k:k)
+                            self.assertEqual(severity_of(level),max(base,expected),notes)
+                            self.assertFalse(any('평가 오류:' in n for n in notes))
+                            if expected: self.assertTrue(any(key+' ' in n and '자가 교정 금지' in n for n in notes))
+            for k,expected in [(2.79,2),(2.8,1),(2.81,1),(3.5,0)]:
+                p=fixture('TEST096'); state,_=input_values('TEST096',build_onco_map(),db,display_label)
+                p['labs']['K']=k; state['K']=str(k)
+                level,notes=integrate('LEVEL 0',[],p['labs'],p['temp'],p['hr'],{},SimpleNamespace(session_state=state),lambda k:k)
+                self.assertEqual(severity_of(level),expected,notes)
+        for key in bands:
+            for bad in (None,'',-1,'nan','inf',True):
+                self.assertEqual(critical_electrolytes({key:bad},age=12)[0],0)
+        self.assertEqual(critical_electrolytes({'Mg':.5,'K':6.5},age=12)[0],3)
+        self.assertEqual(critical_electrolytes({'P':5},age=12)[0],0)
+        self.assertEqual(critical_electrolytes({'P':5},age=40)[0],1)
 
 if __name__=='__main__': unittest.main(verbosity=2)
