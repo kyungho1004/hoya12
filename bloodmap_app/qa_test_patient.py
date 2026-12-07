@@ -121,4 +121,44 @@ class HypokalemiaQA(unittest.TestCase):
                 self.assertEqual(severity_of(level),expected,notes)
                 self.assertEqual(any('저칼륨혈증' in n for n in notes),k<3.5)
 
+class ElectrolyteSafetyQA(unittest.TestCase):
+    def test_high_k_boundaries(self):
+        from clinical_integration import critical_electrolytes, plain_reason
+        for k, expected in [(5.49,0),(5.5,1),(5.51,1),(5.9,1),(5.99,1),(6,2),(6.01,2),(6.49,2),(6.5,3),(6.51,3)]:
+            with self.subTest(k=k):
+                level, notes = critical_electrolytes({'K':k})
+                self.assertEqual(level,expected)
+                if expected==1:
+                    self.assertTrue(any('신속히 연락' in plain_reason(n) for n in notes))
+    def test_na_banner_wording(self):
+        from alerts import _calc_banners
+        from clinical_integration import plain_reason, critical_electrolytes
+        for na in (110,119.9,120,124.9,155.1,159.9,160,170):
+            flags = _calc_banners({'Na':na})
+            self.assertTrue(flags)
+            for title, detail in flags:
+                self.assertIn('자가 교정 금지',detail)
+                self.assertIn('자가 교정 금지',plain_reason(title+': '+detail))
+            for note in critical_electrolytes({'Na':na})[1]:
+                self.assertIn('자가 교정 금지',note)
+        for na in (125,138,155):
+            self.assertFalse(_calc_banners({'Na':na}))
+    def test_integrated_exact_and_lock(self):
+        from clinical_integration import integrate, severity_of, plain_reason
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        p=fixture('TEST096'); d,_=input_values('TEST096',build_onco_map(),db,display_label)
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for k,na,base,expected in [(5.49,138,0,0),(5.5,138,0,1),(5.99,138,0,1),(5.9,138,2,2),(5.9,138,3,3),(6,138,0,2),(6.5,138,0,3),(4.1,159.9,0,2),(4.1,120,0,2),(4.1,138,0,0)]:
+                with self.subTest(k=k,na=na,base=base):
+                    p['labs'].update(K=k,Na=na); d.update(K=str(k),Na=str(na))
+                    level,notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=d),lambda k:k)
+                    self.assertEqual(severity_of(level),expected,notes)
+                    self.assertFalse(any('평가 오류:' in n for n in notes))
+                    if na!=138:
+                        self.assertTrue(any('자가 교정 금지' in plain_reason(n) for n in notes if '나트륨' in n))
+
 if __name__=='__main__': unittest.main(verbosity=2)
