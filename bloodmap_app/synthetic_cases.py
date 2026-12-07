@@ -35,19 +35,60 @@ for g in [20,30,40,50,53,53.9,54,55,60,65,68,69,69.9,70,70.1]:
     for avpu in ['A','V']:
         add(f'혈당 {g} AVPU {avpu}',{'labs.Glu':g,'vitals.avpu':avpu},'glucose',0 if g>=70 else 3 if avpu=='V' else 2)
 add('혈당 71',{'labs.Glu':71},'glucose',0)
+# Preserve the first cohort for repeatable historical regression.
+LEGACY_EXTRA = EXTRA.copy()
+EXTRA = {}
+def add_v2(title, changes, kind, expected):
+    key = f'TEST{401+len(EXTRA):03d}'
+    EXTRA[key] = (title, changes, kind, expected)
+
+# 120 electrolyte cases: 5 analytes × 2 ages × 12 boundaries.
+for age in (12, 45):
+    for field, (a,b,c,d) in {'Ca':(7,8.8 if age==12 else 8.6,10.8 if age==12 else 10.2,12.5),'Mg':(1.2,1.7,2.4,4.8),'P':(1,4 if age==12 else 2.5,6.5 if age==12 else 4.5,10),'Cl':(80,98,107,120),'HCO3':(10,22,29,40)}.items():
+        for value, expected in zip((a-.01,a,a+.01,b-.01,b,b+.01,c-.01,c,c+.01,d-.01,d,d+.01),(2,2,1,1,0,0,0,0,1,1,2,2)):
+            add_v2(f'{age}세 {field} {value:g}', {'age':age,'labs.'+field:round(value,3)},'electrolyte',expected)
+# 60 hepatic cases: explicit screening expectations, not diagnostic criteria.
+for age in (12,45):
+    for field, hi, critical in [('AST',50 if age==12 else 40,1000),('ALT',40 if age==12 else 41,1000),('T.B',1.2,20)]:
+        for value, expected in zip((hi-.1,hi,hi+.1,hi+1,critical/2,critical-.1,critical,critical+.1,critical+10,critical*2),(0,0,1,1,1,1,2,2,2,2)):
+            add_v2(f'{age}세 {field} {value:g}',{'age':age,'labs.'+field:round(value,3)},'additional',expected)
+# 40 glucose cases: 20 values × two consciousness states.
+for avpu in ('A','V'):
+    for value, expected in [(35,2),(53.8,2),(54.2,2),(69.8,2),(70,0),(100,0),(139.9,0),(140,0),(140.1,1),(150,1),(180,1),(199,1),(200,1),(249,1),(249.9,1),(250,2),(250.1,2),(300,2),(600,2),(900,2)]:
+        add_v2(f'혈당 {value} AVPU {avpu}',{'labs.Glu':value,'vitals.avpu':avpu},'glucose',3 if value<70 and avpu=='V' else expected)
+# 40 new K/Na/iCa combination cases; expected maximum independent of engine.
+for k,ks in [(2.79,2),(2.81,1),(3.51,0),(5.51,1),(6.51,3)]:
+    for na,ns in [(109.9,3),(129.9,2),(135.1,0),(150.1,2)]:
+        for ca,cs in [(0.899,2),(1.321,1)]:
+            add_v2(f'복합 K{k} Na{na} iCa{ca}',{'labs.K':k,'labs.Na':na,'labs.iCa':ca},'electrolyte',max(ks,ns,cs))
+# 40 renal + electrolyte cases, with explicit AKI expectations.
+for cr,stage in [(0.92,1),(1.22,2),(1.82,3),(2.2,3),(0.75,0)]:
+    for k in (2.7,3.2,5.8,6.7):
+        for mg in (1.1,2.0):
+            add_v2(f'AKI Cr{cr} K{k} Mg{mg}',{'labs.Cr':cr,'labs.K':k,'labs.Mg':mg,'renal.stable':False},'aki',stage)
+assert len(EXTRA)==300
+ALL_EXTRA = {**LEGACY_EXTRA, **EXTRA}
+
 def build_extra(case,base):
     p=deepcopy(base)
-    for path,value in EXTRA[case][1].items():
-        parts=path.split('.'); target=p
+    for path,value in ALL_EXTRA[case][1].items():
+        parts=path.split('.',1); target=p
         for part in parts[:-1]: target=target[part]
         target[parts[-1]]=deepcopy(value)
+    if case in EXTRA and p['age'] >= 18:
+        p['renal'].update(weight=70,height=175,baseline_weight=70,urine=1800)
+        p['vitals'].update(rr=16,sbp=120,dbp=75)
+        p['hr']=80
     return p
 def check(case,p):
     from clinical_integration import neutropenia_risk_screen,platelet_risk_screen,fever_context,critical_electrolytes,tls_risk_screen,glucose_risk_screen
     from emergency_engine import coagulation_screen
     from renal_guard import evaluate
     from bloodmap_vital_p0 import vital_screen
-    l=p['labs']; v=p['vitals']; kind=EXTRA[case][2]
+    l=p['labs']; v=p['vitals']; kind=ALL_EXTRA[case][2]
+    if kind=='additional':
+        from clinical_integration import additional_lab_screen
+        return additional_lab_screen(l,p['age'])[0]
     if kind=='anc': return neutropenia_risk_screen(l)[0]
     if kind=='plt': return platelet_risk_screen(l,l['PLT'],'×10³/µL')[0]
     if kind=='fn': return fever_context(l,p['temp'],v['fever_history'],True)[0]
