@@ -103,6 +103,27 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         elif o<94: flag(2,"SpO₂ 90–93%: 저산소혈증 평가 필요")
         if oxygen=="산소 공급 중" and o<94: flag(3,"산소 공급 중에도 SpO₂ <94%: 호흡부전 위험")
     if h==0 or r==0: flag(3,"맥박/호흡 0 입력: 즉시 실제 상태 확인 및 119")
+    # P0-04: provisional extreme-rate safety screen; awake/resting measurements.
+    # Not a validated pediatric score or a diagnosis; clinical review required.
+    if age is None:
+        hlow,hhigh,rlow,rhigh=40,220,8,80
+    elif age<1:
+        hlow,hhigh,rlow,rhigh=60,220,15,80
+    elif age<6:
+        hlow,hhigh,rlow,rhigh=50,200,10,60
+    elif age<13:
+        hlow,hhigh,rlow,rhigh=45,180,8,50
+    else:
+        hlow,hhigh,rlow,rhigh=40,150,8,30
+    if h is not None and h>0:
+        if h<=hlow: flag(3,"심박수가 매우 느립니다: 즉시 응급 평가 및 119 필요")
+        elif h>=hhigh: flag(3,"심박수가 매우 빠릅니다: 즉시 응급 평가 및 119 필요")
+    if r is not None and r>0:
+        if r<=rlow: flag(3,"호흡이 매우 느립니다: 산소포화도가 정상이어도 저환기 위험, 즉시 119")
+        elif r>=rhigh: flag(3,"호흡이 매우 빠릅니다: 호흡부전 가능성, 즉시 응급 평가 및 119 필요")
+        elif age is not None and age>=13 and r>=25: flag(2,"호흡수가 현저히 증가했습니다: 즉시 의료진 평가 필요")
+    if age is None and ((h is not None and 0<h<60) or (r is not None and 0<r<12)):
+        flag(2,"심박수 또는 호흡수가 낮을 가능성: 연령 확인 및 즉시 의료진 평가")
     if av in ("V","P","U") or symptoms.get("confusion"): flag(3,"의식 저하: 즉시 소생 평가")
     if c is not None and c>=3 and tachypnea and (tach or c>=5): flag(3,"말초 관류 지연과 빈호흡 동반: 정상 혈압에서도 쇼크 가능, 즉시 응급 평가")
     if symptoms.get("thunderclap"): flag(3,"갑작스러운 극심한 두통: 즉시 응급 평가")
