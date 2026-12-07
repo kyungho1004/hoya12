@@ -95,7 +95,7 @@ def render_profile(st,wkey,age_valid=True):
     for k,label in (("weight","실측 체중(kg)"),("height","실측 신장(cm)"),("baseline_weight","기저 체중(kg, 선택)")):
         st.text_input(label,key=wkey("p1_"+k),placeholder="미입력")
     st.selectbox("eGFR 공식 성별 변수",["미확인","female","male"],key=wkey("p1_sex"))
-    st.checkbox("위 나이 확인 완료",key=wkey("p1_age_confirm"),disabled=not age_valid)
+    st.caption("나이는 유효한 입력값을 자동으로 평가에 반영합니다." if age_valid else "나이 미입력/오류: 연령별 평가는 제한됩니다.")
     st.caption("BSA/BMI 참고용; 소아 BMI 백분위 미평가. 항암 용량 자동 계산 없음.")
 
 def render_renal(st,wkey,age,cr):

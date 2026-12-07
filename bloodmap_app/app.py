@@ -648,7 +648,7 @@ with st.sidebar:
     _old_age = st.session_state.get(wkey("age_years"))
     _old_confirm = bool(st.session_state.get(wkey("p1_age_confirm")))
     _saved_unit = st.session_state.get(wkey("age_unit_saved"), "세")
-    _saved_raw = st.session_state.get(wkey("age_entry_saved"), str(_old_age) if _old_confirm or (_old_age is not None and _old_age != 0) else "")
+    _saved_raw = st.session_state.get(wkey("age_entry_saved"), str(_old_age) if _old_confirm and _old_age is not None else "")
     _units = ["일", "개월", "세"]
     def _reset_age_unit():
         st.session_state.pop(wkey("age_entry_v2_" + st.session_state[wkey("age_unit_v2")]), None)
@@ -656,17 +656,17 @@ with st.sidebar:
     _unit = st.radio("나이 단위", _units, index=_units.index(_saved_unit), horizontal=True, key=wkey("age_unit_v2"), on_change=_reset_age_unit)
     _raw = st.text_input("나이", value=_saved_raw if _unit == _saved_unit else "", key=wkey("age_entry_v2_" + _unit), placeholder="예: 14", help="신생아는 일, 영아는 개월, 그 외는 세로 입력하세요. 생후 0일도 입력 가능합니다.")
     _parsed_age = _age_value(_raw, _unit)
-    if (_raw, _unit) != (_saved_raw, _saved_unit) or _parsed_age is None:
-        st.session_state[wkey("p1_age_confirm")] = False
+    st.session_state[wkey("p1_age_confirm")] = _parsed_age is not None
     st.session_state[wkey("age_entry_saved")] = _raw
     st.session_state[wkey("age_unit_saved")] = _unit
     if _parsed_age is None and _raw.strip():
         st.warning("나이를 확인해 주세요. 일·개월은 정수로 입력하세요.")
     age_years = _parsed_age if _parsed_age is not None else 0.0
-    st.session_state[wkey("age_years")] = age_years
+    st.session_state[wkey("age_years")] = _parsed_age
     from renal_guard import render_profile, profile as renal_profile, evaluate as renal_evaluate, summary as renal_summary
+    st.caption("평가 적용 나이: " + _age_label(st.session_state, wkey))
     render_profile(st,wkey, age_valid=_parsed_age is not None)
-    auto_peds = age_years < 18.0
+    auto_peds = _parsed_age is not None and _parsed_age < 18.0
     manual_override = st.checkbox("소아/성인 수동 선택", value=False, key=wkey("mode_override"))
     if manual_override:
         is_peds = st.toggle("소아 모드", value=bool(st.session_state.get(wkey("is_peds"), auto_peds)), key=wkey("is_peds_tgl"))
