@@ -30,12 +30,12 @@ class UIRegression(unittest.TestCase):
     def select(self, suffix, value):
         self.widget('selectbox', suffix).set_value(value)
 
-    def adult(self, spo2=98, avpu='A'):
+    def adult(self, spo2=98, avpu='A', sbp=115, dbp=75):
         self.widget('radio', 'age_unit_v2').set_value('세')
         self.run_app()
         self.text('age_entry_v2_세', 45)
-        for key, value in {'cur_temp':36.8,'cur_hr':80,'vital_sbp':120,
-                           'vital_dbp':80,'vital_rr':18,'vital_crt':2,
+        for key, value in {'cur_temp':36.8,'cur_hr':80,'vital_sbp':sbp,
+                           'vital_dbp':dbp,'vital_rr':18,'vital_crt':2,
                            'vital_spo2':spo2}.items():
             self.text(key, value)
         self.select('vital_oxygen', '실내공기')
@@ -47,6 +47,7 @@ class UIRegression(unittest.TestCase):
         labels = [str(e.value) for kind in ('info','warning','error')
                   for e in getattr(self.at, kind)]
         expected = {0:'LEVEL 0 — 특이 경보 없음/평가 제한',
+                    1:'LEVEL 1 — 주의 및 재평가',
                     2:'LEVEL 2 — 응급',3:'LEVEL 3 — 중환자 고위험'}[level]
         self.assertTrue(any(expected in x for x in labels), str(labels))
         if level == 0:
@@ -62,6 +63,11 @@ class UIRegression(unittest.TestCase):
         self.adult()
         self.independent_level(0)
         self.assertIn('LEVEL 0', self.report())
+
+    def test_bp_screen_boundary(self):
+        self.adult(sbp=120, dbp=80)
+        self.independent_level(1)
+        self.assertIn('LEVEL 1', self.report())
 
     def test_hypoxemia_and_recovery(self):
         self.adult(spo2=85)
