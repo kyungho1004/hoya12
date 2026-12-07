@@ -350,6 +350,12 @@ def enforce_electrolyte_floor(level, reasons, labs, age=None, trace=None):
             severity = 3
         reasons.append('전해질 안전 검증 오류: 정상 판정 불가; 의료진 확인 필요')
         if trace is not None: trace['electrolyte floor error'] = type(exc).__name__
+    # Independent critical floor applies even when a stale engine returns successfully.
+    k, na = number(labs.get('K')), number(labs.get('Na'))
+    for key, value, critical in [('K', k, k is not None and k >= 6.5), ('Na', na, na is not None and (na <= 110 or na >= 170))]:
+        if critical:
+            severity = 3
+            reasons.append(f'{key} {value:g} mmol/L: 독립 응급 안전장치 — 즉시 응급 평가; 자가 교정 금지')
     if severity >= 1:
         reasons = [r for r in reasons if not r.startswith('입력된 정보에서 고위험 신호 미검출')]
     if severity == 3:
