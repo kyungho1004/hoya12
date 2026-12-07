@@ -2809,9 +2809,19 @@ def _build_hospital_summary(triage):
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
     risk_line = " · ".join(dict.fromkeys(triage_reasons)) or "입력 정보에 따른 제한적 평가"
-    from special_tests import critical_inputs
     from emergency_engine import number, coagulation_screen
-    critical = critical_inputs()
+    # P0 QR hotfix: use the same module instance as the special-test UI.
+    _critical_reader = getattr(_sp, "critical_inputs", None)
+    critical = None
+    if callable(_critical_reader):
+        try:
+            critical = _critical_reader()
+        except Exception:
+            critical = None
+    _critical_unavailable = not isinstance(critical, dict)
+    if _critical_unavailable:
+        critical = {}
+        risk_line += " · 특수검사 연동 오류: 응고/젖산 등 평가 누락 가능, 의료진 확인 필요"
     parts = []
     for k, label in (("inr","INR"),("aptt","aPTT(sec)"),("fib","Fibrinogen(mg/dL)"),("dd","D-dimer(µg/mL)"),("pct","PCT(ng/mL)"),("lactate","Lactate(mmol/L)"),("pt","PT(sec)"),("control","PT control(sec)"),("uln","D-dimer ULN")):
         v = number(critical.get(k))
@@ -2819,7 +2829,7 @@ def _build_hospital_summary(triage):
     if number(critical.get("dd")) is not None: parts.append("D-dimer 단위:" + str(critical.get("unit") or "미확인"))
     _, score = coagulation_screen(labs, critical)
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
-    special_line = ", ".join(parts) or "—"
+    special_line = "연동 오류 — 미평가 (특수검사 모듈 확인 필요)" if _critical_unavailable else (", ".join(parts) or "—")
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or st.session_state.get(wkey("sym_confusion")):
         oral = "의식저하: 음식·음료를 입으로 주지 마세요."
         if oral not in risk_line: risk_line = oral + " · " + risk_line
