@@ -320,4 +320,36 @@ class ResidualSafety09QA(unittest.TestCase):
             level,notes,_=env['emergency_level'](fixture('TEST096')['labs'],36.8,105,{})
             self.assertEqual(severity_of(level),0)
 
+class DataIntegrity10QA(unittest.TestCase):
+    def test_stale_engine_critical_floor(self):
+        from unittest.mock import patch
+        from emergency_engine import enforce_electrolyte_floor
+        from clinical_integration import severity_of
+        for labs in ({'K':6.5},{'Na':110},{'Na':170}):
+            for base in range(4):
+                with patch('clinical_integration.critical_electrolytes',return_value=(0,[])):
+                    level,notes=enforce_electrolyte_floor(f'LEVEL {base}',[],labs,12)
+                    self.assertEqual(severity_of(level),3)
+                    self.assertTrue(any('독립 응급 안전장치' in n for n in notes))
+    def test_integrity_and_missing(self):
+        from clinical_integration import integrate,severity_of
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db,display_label
+        db={}; ensure_onco_drug_db(db)
+        state,_=input_values('TEST096',build_onco_map(),db,display_label)
+        with patch.dict('sys.modules',{'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for changes,sym,expected,word in [({'ANC':100000},{},1,'ANC/WBC'),({'ANC':6000},{},0,None),({'K':None},{},0,'핵심 검사 미평가'),({'Alb':0},{},1,'Alb 0'),({}, {'hematuria':True},1,'혈뇨'),({}, {'swallowing_difficulty':True},1,'경구 섭취 금지'),({'ANC':100000,'K':6.8},{},3,'ANC/WBC')]:
+                labs=fixture('TEST096')['labs']; labs.update(changes)
+                level,notes=integrate('LEVEL 0',[],labs,36.8,105,sym,SimpleNamespace(session_state=state),lambda k:k)
+                self.assertEqual(severity_of(level),expected,notes)
+                if word: self.assertTrue(any(word in n for n in notes),notes)
+    def test_temperature(self):
+        from bloodmap_vital_p0 import vital_screen
+        p=fixture('TEST096')
+        for t,expected in [(39.99,0),(40,2),(45,2),(46,2)]:
+            r=vital_screen(p['vitals'],12,105,t,{})
+            self.assertEqual(r['severity'],expected,r)
+
 if __name__=='__main__': unittest.main(verbosity=2)

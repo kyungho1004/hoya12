@@ -230,8 +230,27 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if input_errors:
         severity = max(severity, 1)
         reasons.extend(input_errors)
+    # Do not discard either measurement: preserve emergency floors despite discordance.
+    from emergency_engine import number
+    anc, wbc = number(labs.get('ANC')), number(labs.get('WBC'))
+    if anc is not None and wbc is not None and anc > wbc * 1000:
+        severity = max(severity, 1)
+        reasons.append('ANC/WBC 조합 재확인 필요: ANC(/µL)가 WBC(×10³/µL) 환산값을 초과합니다. 단위·채혈 시점·원본 확인; 기존 응급 경보 유지.')
+    missing = [k for k in ('K','Na','iCa','Hb','ANC','PLT','Glu') if labs.get(k) is None]
+    if missing:
+        reasons.append('핵심 검사 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
+    for k in ('Alb','T.P','Hb','Cr'):
+        if labs.get(k) == 0:
+            severity = max(severity, 1)
+            reasons.append(f'{k} 0 입력 재확인 필요: 검체·단위·원본 확인; 기존 위험 경보 유지')
     from renal_guard import confirmed_age
     symptoms = symptoms or {}
+    if symptoms.get('hematuria') is True:
+        severity = max(severity, 1)
+        reasons.append('혈뇨: 치료팀에 신속히 문의; 다량 출혈·혈괴·배뇨 불가 또는 어지럼 동반 시 즉시 응급 평가')
+    if symptoms.get('swallowing_difficulty') is True:
+        severity = max(severity, 1)
+        reasons.append('삼킴 장애: 신속한 의료진 평가; 안전하게 삼킬 수 없으면 경구 섭취 금지. 호흡곤란 또는 침도 삼키지 못하면 즉시 응급 평가')
     failures = []
     def run(name, fn, default):
         try: return fn()

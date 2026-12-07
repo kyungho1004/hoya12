@@ -91,6 +91,12 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     # NICE NG254: <36 C is high risk in suspected sepsis under age 5.
     # App-specific escalation thresholds; measurement site is not established.
     bt = vals.get("temp")
+    # Provisional conservative safety policy; not a heatstroke diagnosis.
+    raw_bt = number(temp)
+    if raw_bt is not None and raw_bt > 45:
+        flag(2, "체온 입력 범위 초과(45℃ 초과): 단위 및 측정값 즉시 확인; 실제 고체온 가능성 때문에 응급 평가 지연 금지")
+    if bt is not None and bt >= 40:
+        flag(2, "중증 고체온 가능(40℃ 이상): 즉시 의료진 평가 및 재측정; 의식 변화 동반 시 119")
     if bt is not None and bt < 36:
         if bt < 32:
             flag(3,"체온이 매우 낮습니다(32℃ 미만): 즉시 119 및 응급 평가. 젖은 옷을 제거하고 담요로 보온하세요.")
