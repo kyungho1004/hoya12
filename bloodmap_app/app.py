@@ -590,10 +590,12 @@ def _age_label(state, key):
 
 
 # ---------- Sidebar ----------
+from test_patient import render as _render_synthetic_lab
+_synthetic_profile = _render_synthetic_lab(st, ONCO, DRUG_DB, display_label)
 with st.sidebar:
     st.header("프로필")
-    raw_key = st.text_input("별명#PIN (또는 별명만)", value=st.session_state.get("key", "guest#PIN"), key="user_key_raw")
-    pin_field = st.text_input("PIN 숫자 (별명만 입력한 경우)", value=st.session_state.get("_pin_raw",""), key="_pin_raw", type="password", help="숫자 4~8자리")
+    raw_key = st.text_input("별명#PIN (또는 별명만)", value=st.session_state.get("key", "guest#PIN"), key="user_key_raw", disabled=bool(_synthetic_profile))
+    pin_field = st.text_input("PIN 숫자 (별명만 입력한 경우)", value=st.session_state.get("_pin_raw",""), key="_pin_raw", disabled=bool(_synthetic_profile), type="password", help="숫자 4~8자리")
     # PIN 추출
     if "#" in raw_key:
         nickname, pin = raw_key.split("#", 1)[0].strip(), raw_key.split("#", 1)[1].strip()
@@ -602,6 +604,7 @@ with st.sidebar:
     def _is_valid_pin(p):
         return p.isdigit() and 4 <= len(p) <= 8
     unique_key, was_modified, msg = ensure_unique_pin(f"{nickname}#{pin if pin else '0000'}", auto_suffix=True)
+    if _synthetic_profile: unique_key = _synthetic_profile
     if st.session_state.get("key") != unique_key:
         st.session_state.pop("_pin_last_auth_ts", None)
         st.session_state.pop("_pin_ok", None)
@@ -1136,7 +1139,7 @@ with t_home:
             None  # rerun removed
 
         with col_fb1:
-            st.button("피드백 저장(세션)", key=wkey("btn_fb_save"), on_click=_save_fb)
+            st.button("피드백 저장(세션)", key=wkey("btn_fb_save"), disabled=bool(_synthetic_profile), on_click=_save_fb)
         with col_fb2:
             st.button("피드백 지우기", key=wkey("btn_fb_clear"), on_click=_clear_fb)
     
@@ -1274,7 +1277,7 @@ with t_home:
         except Exception:
             pass
 
-        st.button("점수 저장", key=wkey("btn_fb_rate_save"), on_click=_submit_rating)
+        st.button("점수 저장", key=wkey("btn_fb_rate_save"), disabled=bool(_synthetic_profile), on_click=_submit_rating)
 
 
     # ======= 홈: 피드백 끝 =======
@@ -1954,6 +1957,8 @@ with t_chemo:
         st.session_state.pop(_drug_widget_key, None)
         st.session_state[_drug_context_key] = _drug_context
     # All medication selections are explicit; diagnosis mappings are lookup options only.
+    if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
+        st.session_state[_drug_widget_key] = [x for x in st.session_state.pop("__synthetic_drugs") if x in pool_labels_sorted]
     _drug_defaults = []
     picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}
@@ -2524,7 +2529,7 @@ with t_peds:
         col1, col2 = st.columns(2)
         with col1:
             ap_given = st.number_input("APAP 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("apap_given"))
-            if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics")):
+            if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics"), disabled=bool(_synthetic_profile)):
                 next_time = kst + _dt.timedelta(hours=4)
                 ics_text = _make_ics("다음 해열제(APAP) 복용 가능", next_time, 0, "APAP 최소 간격 4시간 (KST).")
                 base = _preferred_writable_base()
@@ -2540,7 +2545,7 @@ with t_peds:
                 st.session_state[wkey("apap_ml_24h")] = st.session_state.get(wkey("apap_ml_24h"), 0.0) + float(ap_given)
         with col2:
             ib_given = st.number_input("IBU 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("ibu_given"))
-            if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics")):
+            if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics"), disabled=bool(_synthetic_profile)):
                 next_time = kst + _dt.timedelta(hours=6)
                 ics_text = _make_ics("다음 해열제(IBU) 복용 가능", next_time, 0, "IBU 최소 간격 6시간 (KST).")
                 base = _preferred_writable_base()
@@ -2825,7 +2830,7 @@ def _build_hospital_summary(triage):
     _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
     timeline_line = "; ".join(treatment_timeline()) or "미확인"
-    return f"나이:{_age_text} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + f"나이:{_age_text} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -2905,7 +2910,7 @@ with t_report:
         with tab_log:
             cols_btn = st.columns([1, 1, 1])
             with cols_btn[0]:
-                if st.button("➕ 현재 값을 기록에 추가", key=wkey("add_history_tab")):
+                if st.button("➕ 현재 값을 기록에 추가", key=wkey("add_history_tab"), disabled=bool(_synthetic_profile)):
                     snap = {
                         "ts": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
                         "temp": temp or "",
@@ -3104,6 +3109,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
+        if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
         lines.append("> In memory of Eunseo, a little star now shining in the sky.")
@@ -3291,7 +3297,7 @@ def render_graph_panel():
         ids[profile] = secrets.token_hex(32)
     storage_id = ids[profile]
     hist = st.session_state.setdefault("_lab_history_by_profile", {}).setdefault(profile, [])
-    if st.button("현재 세션 기록 외부 저장", key=wkey("g2_save")):
+    if st.button("현재 세션 기록 외부 저장", key=wkey("g2_save"), disabled=bool(_synthetic_profile)):
         rows = [{"ts": h.get("ts", ""), **(h.get("labs") or {})} for h in hist]
         if not rows:
             st.info("저장할 기록이 없습니다.")
@@ -3559,7 +3565,7 @@ def render_feedback_box(default_category: str = "일반 의견", page_hint: str 
         category = st.selectbox("분류", categories, index=default_index, key="fb_cat")
         rating = st.slider("전반적 만족도", 1, 5, 4, key="fb_rating")
         msg = st.text_area("메시지", placeholder="자유롭게 적어주세요.", key="fb_msg")
-        if st.form_submit_button("보내기", use_container_width=True):
+        if st.form_submit_button("보내기", use_container_width=True, disabled=bool(_synthetic_profile)):
             row = {
                 "ts_kst": _kst_now().strftime("%Y-%m-%d %H:%M:%S"),
                 "name_or_nick": (name or "").strip(),
@@ -4026,6 +4032,4 @@ def _load_local_module2(mod_name: str, candidates):
     return None, None
 
 
-# P1-TEST-PATIENT-01: isolated synthetic engine preview.
-from test_patient import render as _render_synthetic_lab
-_render_synthetic_lab(st)
+# P0-TEST-PATIENT-02: laboratory rendered before profile widgets.

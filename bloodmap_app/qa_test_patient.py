@@ -1,6 +1,16 @@
 import unittest
-from test_patient import CASES, fixture, evaluate_case, authorized
+from test_patient import CASES, fixture, evaluate_case, authorized, input_values
 class SyntheticQA(unittest.TestCase):
+    def test_widget_mapping(self):
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        db={}; ensure_onco_drug_db(db)
+        for case in CASES:
+            d, drugs=input_values(case,build_onco_map(),db,display_label)
+            self.assertEqual(d["ANC"],str(fixture(case)["labs"]["ANC"]))
+            self.assertEqual(d["age_entry_v2_세"],"12")
+            self.assertEqual(d["p1_weight"],"38")
+            self.assertTrue(drugs)
     def test_auth(self):
         self.assertFalse(authorized('', '')); self.assertFalse(authorized('wrong','secret')); self.assertTrue(authorized('secret','secret'))
     def test_isolation(self):
