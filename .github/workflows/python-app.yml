@@ -43,4 +43,7 @@ jobs:
 
       - name: Run BloodMap Trend QA
         run: python qa_trend.py
+
+      - name: Run BloodMap Synthetic Patient QA
+        run: python qa_test_patient.py
        
