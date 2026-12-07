@@ -114,6 +114,22 @@ def critical_electrolytes(labs, aki=None, tls=False):
         severity=3; notes.append('TLS 가능성과 AKI 3단계 및 고칼륨혈증 동반: 생명 위협 가능, 즉시 응급 평가 및 심장 모니터링')
     return severity, notes
 
+def fever_context(labs, temp, recent_fever, oncology):
+    """Keep measured temperature separate from reported recent fever."""
+    from emergency_engine import number
+    a, t = number((labs or {}).get('ANC')), number(temp)
+    current = t is not None and 38 <= t <= 45
+    history = recent_fever is True
+    fn = a is not None and a < 500 and (current or history)
+    notes = []
+    if history and not current:
+        if fn:
+            notes.append('최근 24시간 38℃ 이상 발열 + ANC<500: 해열 후에도 발열성 호중구감소증 의심; 즉시 응급 평가')
+        if oncology is True:
+            notes.append('항암치료/면역저하 중 최근 24시간 발열: 현재 체온과 관계없이 즉시 치료팀 연락 및 응급 평가')
+    return fn, notes
+
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -141,6 +157,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         from emergency_engine import assess
         return assess(labs, temp, symptoms, {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
     flags = run('증상/FN', hard, [])
+    fn, fever_notes = fever_context(labs, temp, st.session_state.get(wkey('vital_fever_history')), {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
+    if fever_notes: raise_to(2, ['Hard Stop: '+f for f in fever_notes])
     if flags: raise_to(2, ['Hard Stop: '+f for f in flags])
     def special():
         from special_tests import critical_inputs
@@ -166,8 +184,6 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         from bloodmap_vital_p0 import vital_inputs, vital_screen
         from emergency_engine import number
         age = st.session_state.get(wkey('age_years')) if st.session_state.get(wkey('p1_age_confirm')) else None
-        a,t = number(labs.get('ANC')),number(temp)
-        fn = a is not None and a<500 and t is not None and t>=38
         return vital_screen(vital_inputs(st,wkey),age,hr,temp,symptoms,critical.get('lactate'),aki,any('DIC' in f for f in cf),fn)
     v = run('활력징후', vitals, {})
     raise_to(v.get('severity',0),v.get('notes',[]))

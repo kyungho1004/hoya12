@@ -168,13 +168,14 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if lc is not None and lc>=4 and (fn or dic or aki in (2,3) or tach or (c is not None and c>=3)): flag(3,"고 Lactate와 동반 위험 소견: 중환자 평가 고려")
     if fn and dic and aki in (2,3): flag(3,"FN·DIC·AKI 동반: 다장기 기능장애 위험")
     if missing: notes.append("미평가/미확인: "+", ".join(dict(VITAL_FIELDS, hr="심박수", temp="체온").get(k,k) for k in missing))
-    return {"severity":severity,"notes":notes,"values":vals,"map":mapv,"missing":missing,"oxygen":oxygen,"avpu":av}
+    return {"severity":severity,"notes":notes,"values":vals,"map":mapv,"missing":missing,"oxygen":oxygen,"avpu":av,"fever_history":reported_fever}
 
 def vital_summary(result):
     labels=dict(VITAL_FIELDS); labels.update(hr="HR(bpm)",temp="BT(℃)")
     lines=[f"{labels[k]}: {n:g}" for k,n in result["values"].items()]
     if result["map"] is not None: lines.append(f"추정 MAP(mmHg): {result['map']:.1f}")
     lines.extend(["산소 공급: "+str(result['oxygen'] or '미확인'),"AVPU: "+str(result['avpu'] or '미확인')])
+    lines.append("최근 24시간 38℃ 이상 발열: " + ("있음" if result.get("fever_history") else "미확인/선택 안 함"))
     return lines
 
 def merge_vital_level(level,reasons,result):
