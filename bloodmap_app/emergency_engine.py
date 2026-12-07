@@ -321,3 +321,35 @@ def merge_vital_level(level,reasons,result):
     if n==3: reasons.append("즉시 응급/소생 평가 및 ICU/PICU 협진 고려; 입실 확정 아님. 119 이용 고려")
     elif n==2: reasons.append("즉시 의료진 연락 및 응급 평가")
     return labels[n],list(dict.fromkeys(reasons))
+
+
+def enforce_electrolyte_floor(level, reasons, labs, age=None, trace=None):
+    """P0 runtime contract: preserve severity and detect stale electrolyte policy."""
+    from clinical_integration import LABELS, severity_of, critical_electrolytes
+    reasons = list(reasons)
+    severity = severity_of(level)
+    try:
+        probes = [('Na',147,1),('K',5.99,1),('iCa',1.59,1),('Ca',7,2),
+                  ('Mg',0.5,2),('P',0.5,2),('Cl',60,2),('HCO3',5,2)]
+        mismatches = [key for key,value,expected in probes
+                      if critical_electrolytes({key:value},age=12)[0] != expected]
+        n, notes = critical_electrolytes(labs, age=age)
+        severity = max(severity,n)
+        reasons.extend(notes)
+        if trace is not None:
+            trace['electrolyte floor'] = n
+            trace['policy mismatches'] = mismatches
+        if mismatches:
+            severity = max(severity,1)
+            reasons.append('전해질 정책 버전 불일치: '+', '.join(mismatches)+' — 정상 판정 불가; 의료진 확인 필요')
+    except Exception as exc:
+        severity = max(severity,1)
+        reasons.append('전해질 안전 검증 오류: 정상 판정 불가; 의료진 확인 필요')
+        if trace is not None: trace['electrolyte floor error'] = type(exc).__name__
+    if severity >= 1:
+        reasons = [r for r in reasons if not r.startswith('입력된 정보에서 고위험 신호 미검출')]
+    if severity == 3:
+        reasons.append('생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.')
+    elif severity == 2:
+        reasons.append('즉시 의료진 연락 및 응급 평가; 심한 증상 또는 이동 곤란 시 119')
+    return LABELS[severity], list(dict.fromkeys(reasons))
