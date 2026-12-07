@@ -124,3 +124,4 @@ class Regression(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+    raise AssertionError("Intentional QA failure test")
