@@ -77,7 +77,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             missing.extend(["sbp", "dbp"])
             s=d=None
         else: mapv=(s+2*d)/3
-    low=None; tach=False
+    low=None; tach=False; tachypnea=False
     if age is not None:
         if age<28/365.25:
             if v.get("term") is True: low=60
@@ -89,7 +89,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         elif age<13: low=70+2*int(age) if age<11 else 90; hrlo,hrhi,rrlo,rrhi=75,118,18,25
         else: low=90; hrlo,hrhi,rrlo,rrhi=60,100,12,20
         if h is not None and not hrlo<=h<=hrhi: flag(1,"연령별 각성 HR 참고범위 이탈 (수면·발열 등 고려)"); tach=h>hrhi
-        if r is not None and not rrlo<=r<=rrhi: flag(1,"연령별 RR 참고범위 이탈")
+        if r is not None and not rrlo<=r<=rrhi: flag(1,"연령별 RR 참고범위 이탈"); tachypnea=r>rrhi
     if s is not None and low is not None and s<low: flag(3,"연령별 수축기 저혈압: 쇼크/관류 저하 즉시 평가")
     # Conservative screening when an age-specific threshold is unavailable.
     if s is not None and low is None:
@@ -104,6 +104,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         if oxygen=="산소 공급 중" and o<94: flag(3,"산소 공급 중에도 SpO₂ <94%: 호흡부전 위험")
     if h==0 or r==0: flag(3,"맥박/호흡 0 입력: 즉시 실제 상태 확인 및 119")
     if av in ("V","P","U") or symptoms.get("confusion"): flag(3,"의식 저하: 즉시 소생 평가")
+    if c is not None and c>=3 and tachypnea and (tach or c>=5): flag(3,"말초 관류 지연과 빈호흡 동반: 정상 혈압에서도 쇼크 가능, 즉시 응급 평가")
+    if symptoms.get("thunderclap"): flag(3,"갑작스러운 극심한 두통: 즉시 응급 평가")
     if c is not None and c>2: flag(1,"CRT 지연: 측정 환경 및 말초 관류 재평가")
     if c is not None and c>=3 and (tach or symptoms.get("oliguria") or (number(lactate) or 0)>=2): flag(3,"말초 관류 저하 및 저혈압 동반: 쇼크 위험" if s is not None and low is not None and s<low and (d is None or d<s) else "말초 관류 저하 조합: 혈압과 무관하게 쇼크 가능")
     if symptoms.get("dyspnea") and o is not None and o<94: flag(3,"호흡곤란과 저산소혈증 동반")
@@ -119,8 +121,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
                 if severe: flag(2,"소아 95백분위 +30 이상: 즉시 응급 평가")
             else:
                 missing.append("소아 혈압 95백분위 참고치")
-                severe=False
-                if (s is not None and s>=140) or (d is not None and d>=90): flag(2,"소아 현저한 혈압 상승: 즉시 평가")
+                severe=(s is not None and s>=140) or (d is not None and d>=90)
+                if severe: flag(2,"소아 현저한 혈압 상승: 즉시 평가")
         else:
             bs,bd=120,80
             severe=(s is not None and s>=180) or (d is not None and d>=120)
@@ -128,7 +130,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             elif age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
         high=(s is not None and s>=bs) or (d is not None and d>=bd)
         if high: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
-        if high and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
+        if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
     lc=number(lactate)
@@ -158,16 +160,19 @@ def merge_vital_level(level,reasons,result):
     return labels[n],list(dict.fromkeys(reasons))
 
 
-def independent_triage(v, age, hr, temp):
+def independent_triage(v, age, hr, temp, symptoms=None):
     """Vital-only screening; no laboratory or diagnosis dependencies."""
-    result = vital_screen(v, age, hr, temp, {})
+    result = vital_screen(v, age, hr, temp, symptoms or {})
     return (*merge_vital_level("", [], result), result)
 
 
 def render_independent_triage(st, wkey, age, hr, temp):
-    level, reasons, result = independent_triage(vital_inputs(st,wkey), age, hr, temp)
-    st.subheader("활력징후 단독 응급 평가")
-    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
+    symptoms = {name: st.session_state.get(wkey("sym_"+widget), False) for name, widget in (("confusion","confusion"),("dyspnea","dyspnea"),("chest_pain","chest"),("thunderclap","thunderclap"),("visual_change","visual_change"),("oliguria","oliguria"))}
+    hr = st.session_state.get(wkey("cur_hr"), hr)
+    temp = st.session_state.get(wkey("cur_temp"), temp)
+    level, reasons, result = independent_triage(vital_inputs(st,wkey), age, hr, temp, symptoms)
+    st.subheader("활력징후·응급 증상 평가")
+    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 홈에서 선택한 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
     if age is None:
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이와 나이 확인 완료를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
     if result["severity"] >= 2:
