@@ -99,6 +99,46 @@ class UIRegression(unittest.TestCase):
         self.assertIn('최근 24시간', report)
 
 
+    def switch_profile(self, profile):
+        matches = [w for w in self.at.text_input if w.key == 'user_key_raw']
+        self.assertEqual(len(matches), 1)
+        matches[0].set_value(profile)
+        self.run_app()
+        self.assertEqual(self.at.session_state['key'], profile)
+
+    def test_patient_isolation(self):
+        # Synthetic identities only; exercise actual sidebar switching in one session.
+        self.switch_profile('QA_ISO_A#7311')
+        self.adult(spo2=85, avpu='V')
+        self.text('ANC', 50)
+        self.text('cur_temp', 39.5)
+        self.text('p1_weight', 25)
+        self.widget('checkbox', 'vital_fever_history').set_value(True)
+        self.widget('multiselect', 'stx:selected:widget').set_value(['inflammation'])
+        self.run_app()
+        self.text('dic:pct', 12.5)
+        self.run_app()
+        a = self.report()
+        self.assertRegex(a, r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.assertRegex(a, r'(?m)^- ANC \(절대호중구\): 50(?:\.0)? ')
+        self.assertIn('PCT 12.5', a)
+        self.switch_profile('QA_ISO_B#7312')
+        for suffix in ('ANC', 'cur_temp', 'vital_spo2', 'p1_weight'):
+            self.assertIn(self.widget('text_input', suffix).value, ('', None), suffix)
+        self.assertFalse(self.widget('checkbox', 'vital_fever_history').value)
+        self.assertEqual(self.widget('multiselect', 'stx:selected:widget').value, [])
+        self.adult()
+        self.text('ANC', 3500)
+        self.run_app()
+        self.independent_level(0)
+        self.assert_limited_report()
+        b = self.report()
+        self.assertRegex(b, r'(?m)^- ANC \(절대호중구\): 3500(?:\.0)? ')
+        for stale in ('SpO₂(%): 85', 'AVPU: V', 'PCT 12.5', '발열성 호중구감소증', '최근 24시간 38℃ 이상 발열: 있음'):
+            self.assertNotIn(stale, b)
+        for profile in ('QA_ISO_A#7311', 'QA_ISO_B#7312'):
+            self.assertNotIn(profile, b)
+
 if __name__ == '__main__':
     ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
     unittest.main(verbosity=2)
