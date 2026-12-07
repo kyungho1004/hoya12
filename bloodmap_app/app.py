@@ -1962,6 +1962,17 @@ with t_chemo:
     if not picked_keys:
         st.caption("선택된 항암제가 없습니다.")
 
+    # P1-TOXICITY-01: read-only, current-profile monitoring; no emergency changes.
+    if picked_keys:
+        from drug_toxicity import render as _render_toxicity
+        _tox_labs = {k: st.session_state.get(wkey(k)) for k in
+                     ("WBC", "ANC", "Hb", "PLT", "AST", "ALT", "T.B", "Cr", "BUN", "K", "Mg", "Ca", "P", "Na", "iCa", "Glu")}
+        _tox_labs["PLT"], _ = normalize_platelet(_tox_labs["PLT"], st.session_state.get(wkey("plt_input_unit_v1")))
+        _tox_labs, _ = sanitize_labs(_tox_labs)
+        _tox_renal = renal_evaluate(renal_profile(st,wkey), confirmed_age(st.session_state,wkey), _tox_labs.get("Cr"))
+        _render_toxicity(st, picked_keys, DRUG_DB, _tox_labs, _tox_renal,
+                         [st.session_state.get(wkey(k)) for k in ("p12_phase", "p12_day", "p12_last")])
+
     if picked_keys:
         # 선택한 약물 DB 비어있으면 경고
         empty = [k for k in picked_keys if not isinstance(DRUG_DB.get(k), dict) or len(DRUG_DB.get(k)) == 0]
