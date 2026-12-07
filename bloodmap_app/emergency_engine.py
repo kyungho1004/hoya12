@@ -205,6 +205,22 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             flag(2, group + "의 38℃ 이상 발열(현재 또는 최근 24시간): 다른 증상이 없어도 즉시 응급실 진료가 필요합니다. 해열 후에도 기다리지 마세요.")
         elif age is None:
             flag(1,"38℃ 이상 발열: 나이를 확인하세요. 생후 3개월 미만이면 즉시 응급실 진료가 필요합니다.")
+    # P0-HYPOTHERMIA: conservative screening, not a sepsis diagnosis.
+    # NICE NG254: <36 C is high risk in suspected sepsis under age 5.
+    # App-specific escalation thresholds; measurement site is not established.
+    bt = vals.get("temp")
+    if bt is not None and bt < 36:
+        if bt < 32:
+            flag(3,"체온이 매우 낮습니다(32℃ 미만): 즉시 119 및 응급 평가. 젖은 옷을 제거하고 담요로 보온하세요.")
+        elif bt < 35:
+            flag(2,"체온이 너무 낮습니다(35℃ 미만): 즉시 응급실 평가 및 안전한 보온이 필요합니다.")
+        elif age is None or age < 5:
+            flag(2,"체온이 36℃ 미만입니다: 어린 아기의 심각한 감염 또는 체온조절 이상 가능성(연령 미확인 포함). 즉시 응급실 평가가 필요합니다.")
+        else:
+            flag(1,"체온이 36℃ 미만입니다: 측정값을 확인하고 신속히 의료진에게 문의하세요. 감염을 배제할 수 없습니다.")
+        if av in ("V","P","U") or symptoms.get("confusion") or symptoms.get("dyspnea"):
+            flag(3,"낮은 체온과 의식 저하 또는 호흡곤란 동반: 즉시 119 및 응급 평가")
+        # Existing shock and respiratory failure rules below retain maximum severity.
     low=None; tach=False; tachypnea=False
     if age is not None:
         if age<28/365.25:
