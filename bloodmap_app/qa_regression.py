@@ -80,7 +80,7 @@ class Regression(unittest.TestCase):
 
     def test_metabolic(self):
         from clinical_integration import critical_electrolytes,glucose_risk_screen,tls_risk_screen,platelet_risk_screen
-        for k,expected in [(5.9,0),(6,2),(6.5,3)]:
+        for k,expected in [(5.49,0),(5.5,1),(5.51,1),(5.9,1),(5.99,1),(6,2),(6.01,2),(6.49,2),(6.5,3),(6.51,3)]:
             with self.subTest(k=k): self.assertEqual(critical_electrolytes({'K':k})[0],expected)
         self.assertEqual(critical_electrolytes({'K':6.1},3,True)[0],3)
         self.assertEqual(glucose_risk_screen({'Glu':58},{},'V')[0],3)

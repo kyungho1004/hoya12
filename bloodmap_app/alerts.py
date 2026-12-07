@@ -59,7 +59,7 @@ def _calc_banners(labs):
     if temp is not None and temp >= 38.5:
         flags.append(("🚨 고열", "항암치료 중이면 즉시 치료팀 연락. 해열제로 평가를 지연하지 마세요."))
     if na is not None and (na < 125 or na > 155):
-        flags.append(("🚨 나트륨 이상", "신경학적 증상 위험. 수분/이뇨/투석 여부 점검 필요."))
+        flags.append(("🚨 나트륨 이상", "신경학적 증상 위험. 수분/이뇨/투석 여부 점검 필요. 자가 교정 금지."))
     if k is not None and (k < 2.8 or k > 6.0):
         flags.append(("🚨 칼륨 이상", "심장 부정맥 위험. 즉시 의료진 상담 권장."))
     if ca is not None and (ca < 7.0 or ca > 12.5):

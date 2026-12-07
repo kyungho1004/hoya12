@@ -100,6 +100,9 @@ def critical_electrolytes(labs, aki=None, tls=False):
     if k is not None and k >= 6:
         severity = 3 if k >= 6.5 else 2
         notes.append(f'고칼륨혈증 K {k:g} mmol/L: 즉시 응급 평가 및 심전도/심장 모니터링; 검체 용혈 확인으로 평가를 지연하지 마세요.')
+    elif k is not None and k >= 5.5:
+        severity = max(severity, 1)
+        notes.append(f'고칼륨혈증 주의 K {k:g} mmol/L: 치료팀에 신속히 연락하여 재검 및 심전도 필요성 평가; 증상 또는 심전도 이상 시 즉시 응급 평가. 임의 교정 금지.')
     if ica is not None and ica < 0.9:
         severity = max(severity,2)
         notes.append(f'중증 이온화 칼슘 저하 iCa {ica:g} mmol/L: 즉시 응급 평가 및 심전도 확인 필요')
@@ -246,6 +249,8 @@ def plain_reason(reason):
         return '신장 기능이 심하게 저하된 상태가 의심됩니다. 즉시 의료진의 평가를 받으세요. (급성 신손상 3단계 가능)'
     if r.startswith('현저한 Cr 상승'):
         return '신장 기능을 확인하는 크레아티닌 수치가 매우 높습니다. 즉시 의료진의 평가를 받으세요.'
+    if r.startswith('고칼륨혈증 주의 K'):
+        return r
     if r.startswith('고칼륨혈증 K'):
         return '혈액 속 칼륨이 매우 높습니다. 즉시 응급 평가와 심전도 검사 및 심장 박동 감시가 필요합니다.'
     if r.startswith('중증 이온화 칼슘 저하'):
@@ -257,7 +262,7 @@ def plain_reason(reason):
     if r.startswith('🚨 칼슘 이상'):
         return '🚨 혈액 속 칼슘 수치가 위험한 범위입니다. 신경과 근육에 문제가 생길 수 있으므로 의료진의 평가를 받으세요.'
     if r.startswith('🚨 나트륨 이상'):
-        return '🚨 혈액 속 나트륨 수치가 위험한 범위입니다. 즉시 의료진의 평가를 받으세요.'
+        return '🚨 혈액 속 나트륨 수치가 위험한 범위입니다. 즉시 의료진의 평가를 받으세요. 자가 교정 금지.'
     if r == 'ISTH DIC 점수 미평가/평가 제한':
         return '혈액 응고 상태를 평가하려면 추가 정보가 필요합니다.'
     if r == 'AKI 미평가/평가 제한':
