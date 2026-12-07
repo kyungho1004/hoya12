@@ -499,9 +499,11 @@ def normalize_platelet(raw, unit):
     return n, None
 
 
-def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
+def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     from emergency_engine import sanitize_labs
     labs, input_errors = sanitize_labs(labs)
+    if _trace is not None:
+        _trace["sanitized K"] = labs.get("K")
     a = _try_float((labs or {}).get("ANC"))
     p = _try_float((labs or {}).get("PLT"))
     c = _try_float((labs or {}).get("CRP"))
@@ -569,7 +571,12 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
         if level.startswith("🟢"): level = "🟧 주의"
     try:
         level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
-    except Exception:
+        if _trace is not None:
+            _trace["integrate result"] = level
+            _trace["integrate K warning"] = any("고칼륨혈증" in r for r in reasons)
+    except Exception as exc:
+        if _trace is not None:
+            _trace["integration error type"] = type(exc).__name__
         from clinical_integration import LABELS, severity_of
         level = LABELS[max(1, severity_of(level))]
         reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
@@ -2879,6 +2886,7 @@ with t_report:
         "번개치는 듯한 두통": st.session_state.get(wkey("sym_thunderclap"), False),
         "시야 이상/복시/암점": st.session_state.get(wkey("sym_visual_change"), False),
     }
+    _report_trace = {} if _synthetic_profile else None
     level, reasons, contrib = emergency_level(
         labs or {},
         temp,
@@ -2896,6 +2904,7 @@ with t_report:
             "thunderclap": sym_map["번개치는 듯한 두통"],
             "visual_change": sym_map["시야 이상/복시/암점"],
         },
+        _trace=_report_trace,
     )
 
     from clinical_integration import severity_of
@@ -2905,10 +2914,19 @@ with t_report:
             import clinical_integration as _diag_ci
             from emergency_engine import sanitize_labs as _diag_sanitize
             _diag_clean, _ = _diag_sanitize(labs)
-            _diag_probe, _ = _diag_ci.critical_electrolytes({'K': 3.0})
+            import hashlib as _diag_hashlib
+            from pathlib import Path as _DiagPath
             _diag_actual, _ = _diag_ci.critical_electrolytes(_diag_clean)
-            with st.expander('P0-K-LOW-RETRY02 — 관리자 진단', expanded=True):
-                st.code(f'Module: {_diag_ci.__file__}\nK=3.0 self-test: LEVEL {_diag_probe}\nReport K raw: {labs.get("K")!r}\nSanitized K: {_diag_clean.get("K")!r}\nElectrolyte screen: LEVEL {_diag_actual}\nReport triage: {level}')
+            _diag_lines = ["P0-K-HIGH-DIAG03", f"Module: {_diag_ci.__file__}",
+                           f"Module SHA256: {_diag_hashlib.sha256(_DiagPath(_diag_ci.__file__).read_bytes()).hexdigest()}",
+                           f"Report K raw: {labs.get('K')!r}", f"Sanitized K: {_diag_clean.get('K')!r}",
+                           f"Electrolyte screen: LEVEL {_diag_actual}", f"Report triage: {level}"]
+            for _probe_k in (3.0, 4.5, 5.49, 5.5, 5.8, 5.99, 6.0, 6.5):
+                _probe_level, _ = _diag_ci.critical_electrolytes({'K': _probe_k})
+                _diag_lines.append(f"K={_probe_k:g} self-test: LEVEL {_probe_level}")
+            _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
+            with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
+                st.code("\n".join(_diag_lines))
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
     if _critical_report:
