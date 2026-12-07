@@ -94,4 +94,31 @@ class ExpandedQA(unittest.TestCase):
             p=fixture(k); p['labs']['ANC']=-999
             self.assertNotEqual(fixture(k)['labs']['ANC'],-999)
 
+class HypokalemiaQA(unittest.TestCase):
+    def test_boundaries(self):
+        from clinical_integration import critical_electrolytes
+        for k, expected in [(None,0),('',0),(-1,0),(2.49,2),(2.5,1),(2.51,1),(3,1),(3.49,1),(3.5,0),(3.51,0),(6,2),(6.5,3)]:
+            with self.subTest(k=k):
+                level, notes=critical_electrolytes({'K':k})
+                self.assertEqual(level,expected)
+                self.assertEqual(any('저칼륨혈증' in n for n in notes), expected>0 and isinstance(k,(int,float)) and k<3.5)
+    def test_combined_electrolytes(self):
+        from clinical_integration import critical_electrolytes
+        self.assertEqual(critical_electrolytes({'K':3,'iCa':.8})[0],2)
+        self.assertEqual(critical_electrolytes({'K':3,'Na':119})[0],2)
+    def test_production_lock_and_recovery(self):
+        from clinical_integration import integrate, severity_of
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        p=fixture('TEST096'); d,_=input_values('TEST096',build_onco_map(),db,display_label)
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for k,base,expected in [(3,0,1),(3,2,2),(3,3,3),(2.49,0,2),(3.5,0,0)]:
+                p['labs']['K']=k; d['K']=str(k)
+                level,notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=d),lambda k:k)
+                self.assertEqual(severity_of(level),expected,notes)
+                self.assertEqual(any('저칼륨혈증' in n for n in notes),k<3.5)
+
 if __name__=='__main__': unittest.main(verbosity=2)
