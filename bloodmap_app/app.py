@@ -580,6 +580,9 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
         from clinical_integration import LABELS, severity_of
         level = LABELS[max(1, severity_of(level))]
         reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
+    from emergency_engine import enforce_electrolyte_floor
+    from renal_guard import confirmed_age
+    level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
     return level, reasons, contrib
 
 # ---------- Preload ----------
@@ -2924,6 +2927,9 @@ with t_report:
             for _probe_k in (3.0, 4.5, 5.49, 5.5, 5.8, 5.99, 6.0, 6.5):
                 _probe_level, _ = _diag_ci.critical_electrolytes({'K': _probe_k})
                 _diag_lines.append(f"K={_probe_k:g} self-test: LEVEL {_probe_level}")
+            _diag_lines.append("P0-ELECTROLYTE-PATH07")
+            for _probe_name in ("Na", "K", "iCa", "Ca", "Mg", "P", "Cl", "HCO3"):
+                _diag_lines.append(f"{_probe_name}: raw={labs.get(_probe_name)!r}, sanitized={_diag_clean.get(_probe_name)!r}")
             _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
             with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
                 st.code("\n".join(_diag_lines))
