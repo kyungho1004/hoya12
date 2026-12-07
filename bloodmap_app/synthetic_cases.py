@@ -20,7 +20,7 @@ for hours in [6,12,24,48]:
     for rate in [0,.1,.29,.4,.6]:
         stage=3 if (rate==0 and hours>=12) or (rate<.3 and hours>=24) else 2 if rate<.5 and hours>=12 else 1 if rate<.5 else 0
         add(f'AKI UO {rate} × {hours}h',{'renal.urine':rate*38*hours,'renal.urine_hours':hours,'renal.stable':False},'aki',stage)
-for field, vals in [('K',[(v,3 if v>=6.5 else 2 if v>=6 or v<2.5 else 1 if v<3.5 or v>=5.5 else 0) for v in [1,2,2.49,2.5,2.51,2.8,3,5.9,5.99,6,6.01,6.2,6.49,6.5,6.51,7]]),('Na',[(v,3 if v<=110 or v>=170 else 2 if v<130 or v>=150 else 1 if v<135 or v>145 else 0) for v in [110,119,119.9,120,120.1,125,130,155,159.9,160,161,170]]),('iCa',[(v,2 if v<.9 or v>=1.6 else 0) for v in [.5,.8,.89,.9,.91,1,1.1,1.2,1.5,1.59,1.6,1.7]])]:
+for field, vals in [('K',[(v,3 if v>=6.5 else 2 if v>=6 or v<2.8 else 1 if v<3.5 or v>=5.5 else 0) for v in [1,2,2.49,2.5,2.51,2.8,3,5.9,5.99,6,6.01,6.2,6.49,6.5,6.51,7]]),('Na',[(v,3 if v<=110 or v>=170 else 2 if v<130 or v>=150 else 1 if v<135 or v>145 else 0) for v in [110,119,119.9,120,120.1,125,130,155,159.9,160,161,170]]),('iCa',[(v,2 if v<.9 or v>=1.6 else 1 if v<1.12 or v>1.32 else 0) for v in [.5,.8,.89,.9,.91,1,1.1,1.2,1.5,1.59,1.6,1.7]])]:
     sweep(field+' 경계','labs.'+field,vals,'electrolyte')
 for plt,ps in [(8,2),(49,2),(50,1),(99,1),(100,0)]:
     for delta,pts in [(2,0),(3,1),(6,2)]:
@@ -52,7 +52,7 @@ def check(case,p):
     if kind=='plt': return platelet_risk_screen(l,l['PLT'],'×10³/µL')[0]
     if kind=='fn': return fever_context(l,p['temp'],v['fever_history'],True)[0]
     if kind=='aki': return evaluate(p['renal'],p['age'],l['Cr'])['AKI_stage']
-    if kind=='electrolyte': return critical_electrolytes(l)[0]
+    if kind=='electrolyte': return critical_electrolytes(l,age=p['age'])[0]
     if kind=='dic': return coagulation_screen(l,p['special'])[1]
     if kind=='vital': return vital_screen(v,p['age'],p['hr'],p['temp'],p['symptoms'])['severity']
     if kind=='tls': return tls_risk_screen(l,p['age'],0,p['same_day'])[0]

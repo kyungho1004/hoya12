@@ -92,7 +92,7 @@ def platelet_risk_screen(labs, raw, unit):
         return 1, [f'혈소판 단위 미확인(입력 {n:g}): 저혈소판증 가능성; 검사 단위 및 의료진 확인. 확정 수치 및 ISTH 계산에는 사용하지 않음.']
     return 1, ['혈소판 단위 미확인: 정상 판정 불가; 원본 검사 단위 확인 필요']
 
-def critical_electrolytes(labs, aki=None, tls=False):
+def critical_electrolytes(labs, aki=None, tls=False, age=None):
     """Conservative emergency screening; not a validated ICU score."""
     from emergency_engine import number
     k,ica,na = (number(labs.get(x)) for x in ('K','iCa','Na'))
@@ -109,7 +109,11 @@ def critical_electrolytes(labs, aki=None, tls=False):
     if ica is not None and ica >= 1.6:
         severity = max(severity,2)
         notes.append(f'현저한 이온화 칼슘 상승 iCa {ica:g} mmol/L: 즉시 의료진 평가 필요')
-    if k is not None and k < 2.5:
+    # Conservative screening reference band; confirm age/lab range and pH.
+    if ica is not None and (0.9 <= ica < 1.12 or 1.32 < ica < 1.6):
+        severity = max(severity, 1)
+        notes.append(f'이온화 칼슘 이상 주의 iCa {ica:g} mmol/L: 치료팀에 신속히 연락하여 재검, 연령별 참고범위 및 pH 확인; 임의 교정 금지. 증상 또는 심전도 이상 시 즉시 응급 평가.')
+    if k is not None and k < 2.8:
         severity=max(severity,2); notes.append('중증 저칼륨혈증: 즉시 응급 평가 및 심전도 확인 필요')
     elif k is not None and k < 3.5:
         severity=max(severity,1)
@@ -125,6 +129,32 @@ def critical_electrolytes(labs, aki=None, tls=False):
         elif na < 135 or na > 145:
             severity=max(severity,1)
             notes.append(f'나트륨 이상 주의 Na {na:g} mmol/L: 치료팀에 신속히 연락하여 재검 및 수분 상태 평가; 자가 교정 금지')
+    # Provisional safety screening bands, not validated age-specific reference intervals.
+    # Preserve existing emergency floors; never infer corrected calcium or blood pH.
+    age = number(age)
+    child = age is not None and 1 <= age < 18
+    adult = age is not None and age >= 18
+    bands = {
+        'Ca': (7.0, 8.8 if child else 8.6, 10.8 if child else 10.2, 12.5, 'mg/dL', '총칼슘', '알부민·이온화 칼슘'),
+        'Mg': (1.2, 1.7, 2.4, 4.8, 'mg/dL', '마그네슘', '신기능·심전도'),
+        'P': (1.0, 4.0 if child else 2.5, 6.5 if child else 4.5, 10.0, 'mg/dL', '인', '연령별 참고범위·신기능·칼슘'),
+        'Cl': (80, 98, 107, 120, 'mmol/L', '염소', '나트륨·수분 상태·산염기'),
+        'HCO3': (10, 22, 29, 40, 'mmol/L', '중탄산염', '혈액가스·pH·pCO2·검체 종류'),
+    }
+    for key, (low, lo, hi, high, unit, label, context) in bands.items():
+        value = number(labs.get(key))
+        if value is None:
+            continue
+        # Unknown age/infancy: broad reference band, no adult normality claim.
+        if key in ('Ca', 'P') and not (child or adult):
+            lo, hi = (8.6, 10.8) if key == 'Ca' else (2.5, 6.5)
+            notes.append(f'{label}: 연령별 참고범위 미확인; 정상 여부 확정 불가')
+        if value <= low or value >= high:
+            severity = max(severity, 2)
+            notes.append(f'{label} 현저 이상 {key} {value:g} {unit}: 즉시 응급 평가 및 재검; {context} 확인; 자가 교정 금지')
+        elif value < lo or value > hi:
+            severity = max(severity, 1)
+            notes.append(f'{label} 이상 주의 {key} {value:g} {unit}: 치료팀에 신속히 연락하여 재검; 연령별 참고범위 및 {context} 확인; 자가 교정 금지')
     if tls and aki == 3 and k is not None and k >= 6:
         severity=3; notes.append('TLS 가능성과 AKI 3단계 및 고칼륨혈증 동반: 생명 위협 가능, 즉시 응급 평가 및 심장 모니터링')
     return severity, notes
@@ -216,7 +246,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     raise_to(glucose_severity, glucose_notes)
     tls_severity, tls_notes = run("TLS 위험 선별", lambda: tls_risk_screen(labs, renal_age, aki, st.session_state.get(wkey("p12_same_day"), False)), (0, []))
     raise_to(tls_severity, tls_notes)
-    es, en = run('중증 전해질', lambda: critical_electrolytes(labs, aki, tls_severity >= 2), (0, []))
+    es, en = run('중증 전해질', lambda: critical_electrolytes(labs, aki, tls_severity >= 2, age=renal_age), (0, []))
     raise_to(es, en)
     for note in renal.get('notes', []):
         if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])

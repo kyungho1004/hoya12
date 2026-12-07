@@ -47,7 +47,7 @@ def evaluate_case(p):
     hard=assess(l,p['temp'],s,p.get('oncology',True))+cf+fn_notes
     vital=vital_screen(v,a,p['hr'],p['temp'],s,p['special'].get('lactate'),aki,any('DIC' in x for x in cf),fn)
     tls=tls_risk_screen(l,a,aki,p['same_day'])
-    checks=[neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2)]
+    checks=[neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2,age=a)]
     severity=max([vital['severity'],2 if hard else 0,2 if aki in (2,3) else 1 if aki==1 else 0]+[x[0] for x in checks])
     db={}; ensure_onco_drug_db(db)
     return dict(level=LABELS[severity],severity=severity,notes=list(dict.fromkeys(hard+vital['notes']+r['flags']+[n for _,ns in checks for n in ns])),renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))
