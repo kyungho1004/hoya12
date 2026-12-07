@@ -64,6 +64,20 @@ def input_values(case, onco, db, label):
         for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
     return d,drugs
 
+# Momentary widgets cannot be assigned through Streamlit session_state.
+_ACTION_KEYS = frozenset({"preset_apply", "preset_reset", "btn_fb_save", "btn_fb_clear",
+    "btn_fb_rate_save", "parse_paste", "tmp_reg_missing", "apap_log_ics", "apap_ics_dl",
+    "ibu_log_ics", "ibu_ics_dl", "special_reload", "add_history_tab", "clear_history",
+    "g2_save", "cl_add"})
+
+def _restorable(key, profile):
+    prefix = profile + ':'
+    if not isinstance(key, str) or not key.startswith(prefix):
+        return False
+    parts = key[len(prefix):].split(':')
+    return not (parts[-1] in _ACTION_KEYS or parts[-1].startswith('btn_')
+                or 'chip' in parts or 'fav' in parts)
+
 def render(st,onco,db,label):
     import secrets
     ss=st.session_state
@@ -84,7 +98,7 @@ def render(st,onco,db,label):
                 profile='__synthetic_'+secrets.token_hex(16)
                 ss['__synthetic_original']=ss.get('key','guest#PIN')
                 original=ss['__synthetic_original']
-                ss['__synthetic_snapshot']={k:deepcopy(ss[k]) for k in list(ss.keys()) if str(k).startswith(original+':')}
+                ss['__synthetic_snapshot']={k:deepcopy(ss[k]) for k in list(ss.keys()) if _restorable(k, original)}
                 ss['__synthetic_profile']=profile
                 ss['__synthetic_loaded']=case
                 ss['__synthetic_drugs']=drugs
@@ -104,6 +118,8 @@ def clear(st):
         for k in ('weights','_lab_history_by_profile','_graph_storage_ids'):
             if isinstance(ss.get(k),dict): ss[k].pop(profile,None)
         ss['key']=ss.pop('__synthetic_original','guest#PIN')
-        for k,v in ss.pop('__synthetic_snapshot',{}).items(): ss[k]=v
+        for k,v in ss.pop('__synthetic_snapshot',{}).items():
+            if _restorable(k, ss['key']): ss[k]=v
+            else: ss.pop(k, None)
         for k in ('chemo_keys','onco_group','onco_disease','dx_disp','recs_by_dx','special_interpretations'): ss.pop(k,None)
     ss.pop('__synthetic_loaded',None); ss.pop('__synthetic_drugs',None)
