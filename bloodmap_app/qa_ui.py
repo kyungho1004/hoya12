@@ -100,5 +100,10 @@ class UIRegression(unittest.TestCase):
 
 
 if __name__ == '__main__':
+      def test_intentional_failure(self):
+        self.fail("QA-LOCK-01: intentional failure")
+
+
+if __name__ == '__main__':
     ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
     unittest.main(verbosity=2)
