@@ -3868,14 +3868,14 @@ if _st_beta is not None and not getattr(_st_beta, "_beta_gate_installed", False)
             def __exit__(self, exc_type, exc, tb):
                 return True  # suppress
 
-        def _expander_beta_guard(label, *args, **kwargs):
+        def _expander_beta_guard(label, *args, _delegate=_orig_expander, **kwargs):
             try:
                 text = str(label or "")
             except Exception:
                 text = ""
             if (not _beta_enabled()) and any(tok in text for tok in ("(β", "β)", "베타", "beta", "Beta")):
                 return _SkipCtx()
-            return _orig_expander(label, *args, **kwargs)
+            return _delegate(label, *args, **kwargs)
 
         if callable(_orig_expander):
             _st_beta.expander = _expander_beta_guard
@@ -3961,7 +3961,8 @@ try:
 except Exception:
     _st_beta2 = None
 
-if _st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False):
+if (_st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False)
+        and not getattr(_st_beta2, "_beta_gate_password_installed", False)):
     try:
         _orig_expander2 = getattr(_st_beta2, "expander", None)
 
@@ -3971,7 +3972,7 @@ if _st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False):
             def __exit__(self, exc_type, exc, tb):
                 return True
 
-        def _expander_beta_guard2(label, *args, **kwargs):
+        def _expander_beta_guard2(label, *args, _delegate=_orig_expander2, **kwargs):
             try:
                 text = str(label or "")
             except Exception:
@@ -3981,11 +3982,12 @@ if _st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False):
             # if it's a beta-marked expander, require both toggle and password
             if needs_beta and not (_st_beta2.session_state.get("_beta_enabled") and _beta_password_ok()):
                 return _SkipCtx2()
-            return _orig_expander2(label, *args, **kwargs)
+            return _delegate(label, *args, **kwargs)
 
         if callable(_orig_expander2):
             _st_beta2.expander = _expander_beta_guard2
             _st_beta2._beta_gate_installed = True
+            _st_beta2._beta_gate_password_installed = True
     except Exception:
         pass
 
@@ -4020,7 +4022,7 @@ if _st_beta3 is not None and hasattr(_st_beta3, "expander"):
             def __exit__(self, exc_type, exc, tb):
                 return True
 
-        def _expander_beta_guard3(label, *args, **kwargs):
+        def _expander_beta_guard3(label, *args, _delegate=_orig_expander3, **kwargs):
             try:
                 text = str(label or "")
             except Exception:
@@ -4044,7 +4046,7 @@ if _st_beta3 is not None and hasattr(_st_beta3, "expander"):
                         return _SkipCtx3()
             except Exception:
                 pass
-            return _orig_expander3(label, *args, **kwargs)
+            return _delegate(label, *args, **kwargs)
 
         # Install only once
         if not getattr(_st_beta3, "_beta_gate_denylist_installed", False):
