@@ -2899,6 +2899,16 @@ with t_report:
     )
 
     from clinical_integration import severity_of
+    if _synthetic_profile and st.session_state.get('__synthetic_profile') == _synthetic_profile:
+        from test_patient import authorized as _diag_authorized
+        if _diag_authorized(st.session_state.get('__synthetic_admin_password', ''), st.secrets.get('ADMIN_PASS', '')):
+            import clinical_integration as _diag_ci
+            from emergency_engine import sanitize_labs as _diag_sanitize
+            _diag_clean, _ = _diag_sanitize(labs)
+            _diag_probe, _ = _diag_ci.critical_electrolytes({'K': 3.0})
+            _diag_actual, _ = _diag_ci.critical_electrolytes(_diag_clean)
+            with st.expander('P0-K-LOW-RETRY02 — 관리자 진단', expanded=True):
+                st.code(f'Module: {_diag_ci.__file__}\nK=3.0 self-test: LEVEL {_diag_probe}\nReport K raw: {labs.get("K")!r}\nSanitized K: {_diag_clean.get("K")!r}\nElectrolyte screen: LEVEL {_diag_actual}\nReport triage: {level}')
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
     if _critical_report:
