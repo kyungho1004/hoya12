@@ -10,6 +10,18 @@ on:
 permissions:
   contents: read
 
+name: BloodMap P0 QA
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   regression:
     runs-on: ubuntu-latest
@@ -37,3 +49,7 @@ jobs:
 
       - name: Run BloodMap QA
         run: python qa_regression.py
+
+      - name: Run BloodMap UI QA
+        run: python qa_ui.py
+
