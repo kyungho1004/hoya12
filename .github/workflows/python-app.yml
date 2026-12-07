@@ -43,4 +43,7 @@ jobs:
 
       - name: Run BloodMap Trend QA
         run: python qa_trend.py
+
+      - name: Run BloodMap Toxicity QA
+        run: python qa_toxicity.py
        
