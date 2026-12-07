@@ -1,0 +1,90 @@
+"""Synthetic UI regression via Streamlit AppTest; run in disposable CI checkout.
+No production connection, patient records, or clinical source modifications.
+"""
+import ast
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+
+
+class UIRegression(unittest.TestCase):
+    def setUp(self):
+        from streamlit.testing.v1 import AppTest
+        self.at = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=90)
+        self.run_app()
+
+    def run_app(self):
+        self.at.run()
+        self.assertFalse(list(self.at.exception), str(list(self.at.exception)))
+
+    def widget(self, kind, suffix):
+        matches = [w for w in getattr(self.at, kind)
+                   if str(w.key).endswith(':' + suffix)]
+        self.assertEqual(len(matches), 1, f'{kind}: {suffix}: {len(matches)} matches')
+        return matches[0]
+
+    def text(self, suffix, value):
+        self.widget('text_input', suffix).set_value(str(value))
+
+    def select(self, suffix, value):
+        self.widget('selectbox', suffix).set_value(value)
+
+    def adult(self, spo2=98, avpu='A'):
+        self.widget('radio', 'age_unit_v2').set_value('세')
+        self.run_app()
+        self.text('age_entry_v2_세', 45)
+        for key, value in {'cur_temp':36.8,'cur_hr':75,'vital_sbp':115,
+                           'vital_dbp':80,'vital_rr':18,'vital_crt':2,
+                           'vital_spo2':spo2}.items():
+            self.text(key, value)
+        self.select('vital_oxygen', '실내공기')
+        self.select('vital_avpu', avpu)
+        self.run_app()
+
+    def independent_level(self, level):
+        # Independent vital assessment emits this exact label family.
+        labels = [str(e.value) for kind in ('info','warning','error')
+                  for e in getattr(self.at, kind)]
+        expected = {0:'LEVEL 0 — 특이 경보 없음/평가 제한',
+                    2:'LEVEL 2 — 응급',3:'LEVEL 3 — 중환자 고위험'}[level]
+        self.assertTrue(any(expected in x for x in labels), str(labels))
+        if level == 0:
+            self.assertFalse(any('LEVEL 3' in x or 'LEVEL 2' in x for x in labels), str(labels))
+
+    def report(self):
+        reports = [str(e.value) for e in self.at.get('code')
+                   if '병원 전달용 텍스트' in str(e.value)]
+        self.assertEqual(len(reports), 1, 'Report missing or duplicated')
+        return reports[0]
+
+    def test_normal_adult(self):
+        self.adult()
+        self.independent_level(0)
+        self.assertIn('LEVEL 0', self.report())
+
+    def test_hypoxemia_and_recovery(self):
+        self.adult(spo2=85)
+        self.independent_level(3)
+        report = self.report()
+        self.assertIn('LEVEL 3', report)
+        self.assertIn('119', report)
+        self.text('vital_spo2', 98)
+        self.run_app()
+        self.independent_level(0)
+        self.assertIn('LEVEL 0', self.report())
+
+    def test_recent_fever_fn(self):
+        self.adult()
+        self.text('ANC', 120)
+        self.widget('checkbox','vital_fever_history').set_value(True)
+        self.run_app()
+        report = self.report()
+        self.assertIn('LEVEL 2', report)
+        self.assertIn('발열성 호중구감소증', report)
+        self.assertIn('최근 24시간', report)
+
+
+if __name__ == '__main__':
+    ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
+    unittest.main(verbosity=2)
