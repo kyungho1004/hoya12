@@ -161,4 +161,30 @@ class ElectrolyteSafetyQA(unittest.TestCase):
                     if na!=138:
                         self.assertTrue(any('자가 교정 금지' in plain_reason(n) for n in notes if '나트륨' in n))
 
+class SodiumQA(unittest.TestCase):
+    def test_sodium_boundaries_and_integration(self):
+        from clinical_integration import critical_electrolytes, integrate, severity_of, plain_reason
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        db={}; ensure_onco_drug_db(db)
+        p=fixture('TEST096'); d,_=input_values('TEST096',build_onco_map(),db,display_label)
+        with patch.dict('sys.modules', {'special_tests':SimpleNamespace(critical_inputs=lambda **kw:{})}):
+            for na,expected in [(75, 3), (109.9, 3), (110, 3), (110.1, 2), (119.9, 2), (120, 2), (124.9, 2), (125, 2), (129.9, 2), (130, 1), (130.1, 1), (134.9, 1), (135, 0), (135.1, 0), (138, 0), (144.9, 0), (145, 0), (145.1, 1), (147, 1), (149.9, 1), (150, 2), (150.1, 2), (155, 2), (155.1, 2), (159.9, 2), (160, 2), (169.9, 2), (170, 3), (170.1, 3)] + [(None,0),('',0),(-1,0)]:
+                with self.subTest(na=na):
+                    s,notes=critical_electrolytes({'Na':na})
+                    self.assertEqual(s,expected)
+                    if expected: self.assertTrue(any('자가 교정 금지' in plain_reason(n) for n in notes))
+                    if na is None or na=='' or na==-1: continue
+                    p['labs'].update(K=4.1,Na=na); d.update(K='4.1',Na=str(na))
+                    for base in (0,2,3):
+                        level,notes=integrate(f'LEVEL {base}',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=d),lambda k:k)
+                        self.assertEqual(severity_of(level),max(base,expected),notes)
+                        self.assertFalse(any('평가 오류:' in n for n in notes))
+                        if expected: self.assertTrue(any('자가 교정 금지' in plain_reason(n) for n in notes))
+                        else: self.assertFalse(any('나트륨 이상' in n for n in notes))
+        self.assertEqual(critical_electrolytes({'Na':147,'K':6.5})[0],3)
+        self.assertEqual(critical_electrolytes({'Na':75,'K':3})[0],3)
+
 if __name__=='__main__': unittest.main(verbosity=2)

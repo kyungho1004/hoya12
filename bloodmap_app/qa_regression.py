@@ -82,6 +82,8 @@ class Regression(unittest.TestCase):
         from clinical_integration import critical_electrolytes,glucose_risk_screen,tls_risk_screen,platelet_risk_screen
         for k,expected in [(5.49,0),(5.5,1),(5.51,1),(5.9,1),(5.99,1),(6,2),(6.01,2),(6.49,2),(6.5,3),(6.51,3)]:
             with self.subTest(k=k): self.assertEqual(critical_electrolytes({'K':k})[0],expected)
+        for na,expected in [(75, 3), (109.9, 3), (110, 3), (110.1, 2), (119.9, 2), (120, 2), (124.9, 2), (125, 2), (129.9, 2), (130, 1), (130.1, 1), (134.9, 1), (135, 0), (135.1, 0), (138, 0), (144.9, 0), (145, 0), (145.1, 1), (147, 1), (149.9, 1), (150, 2), (150.1, 2), (155, 2), (155.1, 2), (159.9, 2), (160, 2), (169.9, 2), (170, 3), (170.1, 3)]:
+            with self.subTest(na=na): self.assertEqual(critical_electrolytes({'Na':na})[0],expected)
         self.assertEqual(critical_electrolytes({'K':6.1},3,True)[0],3)
         self.assertEqual(glucose_risk_screen({'Glu':58},{},'V')[0],3)
         self.assertEqual(glucose_risk_screen({'Glu':70},{},'A')[0],0)
