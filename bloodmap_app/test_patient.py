@@ -100,9 +100,9 @@ def render(st,onco,db,label):
         else:
             st.success('입력 확인 — 관리자 인증 완료')
             st.caption(f'CASES300-V2 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
-            with st.expander('가상환자 모듈 진단'):
-                import synthetic_cases as _catalogue
-                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
+            # Keep the selector outside nested expanders (older Streamlit rejects nesting).
+            if ss.get('__synthetic_case') not in CASES:
+                ss.pop('__synthetic_case', None)
             case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
@@ -116,6 +116,9 @@ def render(st,onco,db,label):
                 ss['__synthetic_drugs']=drugs
                 for k,v in values.items(): ss[profile+':'+k]=v
             if st.button('가상환자 지우기 / 실제 환자로 복귀',key='__synthetic_clear'): clear(st)
+            if st.checkbox('가상환자 모듈 진단 표시', key='__synthetic_diag_show'):
+                import synthetic_cases as _catalogue
+                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
         if not ok: clear(st)
     if ss.get('__synthetic_profile'):
         st.warning('🧪 가상환자 전용 — '+ss['__synthetic_loaded']+' / 실제 진료 사용 금지 / 외부 기록 저장 차단')
