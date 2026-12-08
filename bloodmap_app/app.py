@@ -537,90 +537,9 @@ def normalize_platelet(raw, unit):
 
 
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
-    from emergency_engine import sanitize_labs
-    labs, input_errors = sanitize_labs(labs)
-    if _trace is not None:
-        _trace["sanitized K"] = labs.get("K")
-    a = _try_float((labs or {}).get("ANC"))
-    p = _try_float((labs or {}).get("PLT"))
-    c = _try_float((labs or {}).get("CRP"))
-    h = _try_float((labs or {}).get("Hb"))
-    t = _try_float(temp_c)
-    heart = _try_float(hr)
-
-    W = get_weights()
-    reasons = []
-    contrib = []
-
-    def add(name, base, wkey):
-        w = W.get(wkey, 1.0)
-        s = base * w
-        contrib.append({"factor": name, "base": base, "weight": w, "score": s})
-        reasons.append(name)
-
-    if a is not None and a < 500:
-        add("ANC<500", 3, "w_anc_lt500")
-    elif a is not None and a < 1000:
-        add("ANC 500~999", 2, "w_anc_500_999")
-    if t is not None and t >= 38.5:
-        add("고열 ≥38.5℃", 2, "w_temp_ge_38_5")
-    elif t is not None and t >= 38.0:
-        add("발열 38.0~38.4℃", 1, "w_temp_38_0_38_4")
-    if p is not None and p < 20:
-        add("혈소판 <20k", 2, "w_plt_lt20k")
-    if h is not None and h < 7.0:
-        add("중증 빈혈(Hb<7)", 1, "w_hb_lt7")
-    if c is not None and c >= 10:
-        add("CRP ≥10", 1, "w_crp_ge10")
-    if heart and heart > 130:
-        add("빈맥(HR>130)", 1, "w_hr_gt130")
-
-    if symptoms.get("hematuria"):
-        add("혈뇨", 1, "w_hematuria")
-    if symptoms.get("melena"):
-        add("흑색변", 2, "w_melena")
-    if symptoms.get("hematochezia"):
-        add("혈변", 2, "w_hematochezia")
-    if symptoms.get("chest_pain"):
-        add("흉통", 2, "w_chest_pain")
-    if symptoms.get("dyspnea"):
-        add("호흡곤란", 2, "w_dyspnea")
-    if symptoms.get("confusion"):
-        add("의식저하/혼돈", 3, "w_confusion")
-    if symptoms.get("oliguria"):
-        add("소변량 급감", 2, "w_oliguria")
-    if symptoms.get("persistent_vomit"):
-        add("지속 구토", 2, "w_persistent_vomit")
-    if symptoms.get("petechiae"):
-        add("점상출혈", 2, "w_petechiae")
-    if symptoms.get("thunderclap"):
-        add("번개치는 듯한 두통(Thunderclap)", 3, "w_thunderclap")
-    if symptoms.get("visual_change"):
-        add("시야 이상/복시/암점", 2, "w_visual_change")
-
-    risk = sum(item["score"] for item in contrib)
-    level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
-    # P0 integration: each independent evaluator fails closed.
-    from clinical_integration import integrate
-    input_errors = list(dict.fromkeys(input_errors + st.session_state.get(wkey("lab_input_errors"), [])))
-    if input_errors:
-        reasons.extend(input_errors)
-        if level.startswith("🟢"): level = "🟧 주의"
-    try:
-        level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
-        if _trace is not None:
-            _trace["integrate result"] = level
-            _trace["integrate K warning"] = any("고칼륨혈증" in r for r in reasons)
-    except Exception as exc:
-        if _trace is not None:
-            _trace["integration error type"] = type(exc).__name__
-        from clinical_integration import LABELS, severity_of
-        level = LABELS[max(2, severity_of(level))]
-        reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
-    from emergency_engine import enforce_electrolyte_floor
-    from renal_guard import confirmed_age
-    level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
-    return level, reasons, contrib
+    from clinical_integration import assess_patient
+    return assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
+                          get_weights=get_weights, _trace=_trace)
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
