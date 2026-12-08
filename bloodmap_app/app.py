@@ -880,9 +880,32 @@ if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
 t_home, t_peds, t_vitals, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
 
+# [PATCH] Two patient-scoped controls, one canonical clinical pain value.
+def _sync_pain_score(source):
+    st.session_state[wkey("sym_pain_score")] = st.session_state.get(source)
+
+def _render_pain_score(key):
+    st.markdown("**통증 정도**")
+    st.selectbox("현재 통증 정도 (0~10점)", options=[None, *range(11)], index=0,
+                 format_func=lambda n: "미입력 / 잘 모르겠어요" if n is None else
+                 f"{n}점 — " + ("통증 없음" if n == 0 else "가벼운 통증" if n <= 3 else "중간 정도의 통증" if n <= 6 else "심한 통증"),
+                 key=key, on_change=_sync_pain_score, args=(key,))
+    st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
+
+# Synchronize before either widget is instantiated on this rerun.
+_pain_key = wkey("sym_pain_score")
+_pain_mirror_key = wkey("sym_pain_score_vitals")
+st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
+
+# Pain controls are rendered at the top of each tab, before other inputs.
+with t_home:
+    st.caption("환자 상태 평가 · Pain UI v3")
+    _render_pain_score(_pain_key)
+
 with t_vitals:
     st.subheader("활력징후")
     st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 119 신고가 우선입니다.")
+    _render_pain_score(_pain_mirror_key)
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -1001,12 +1024,6 @@ with t_home:
     st.checkbox('갑작스러운 한쪽 팔다리 힘 빠짐', key=wkey("sym_focal_weakness"))
     st.checkbox('삼키기 어려움', key=wkey("sym_swallowing_difficulty"))
 
-    st.markdown("**통증 정도**")
-    st.selectbox("현재 통증 정도 (0~10점)", options=[None, *range(11)], index=0,
-                 format_func=lambda n: "미입력 / 잘 모르겠어요" if n is None else
-                 f"{n}점 — " + ("통증 없음" if n == 0 else "가벼운 통증" if n <= 3 else "중간 정도의 통증" if n <= 6 else "심한 통증"),
-                 key=wkey("sym_pain_score"))
-    st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
