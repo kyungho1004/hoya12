@@ -55,6 +55,7 @@ def fixture(case):
         p['labs'].update(K=6.8,P=8.2,Ca=6.9,UA=12.8,iCa=.85); p['same_day']=True
     if case=='TEST095':
         p['drugs']=['Daunorubicin','Vincristine']; p['vitals'].update(sbp=65,dbp=35,spo2=85,rr=42,crt=5,avpu='V'); p['symptoms']['confusion']=True
+    if case=='TEST096': p['oncology']=False
     return p
 
 def evaluate_case(p):
@@ -71,17 +72,21 @@ def evaluate_case(p):
     tls=tls_risk_screen(l,a,aki,p['same_day'])
     checks=[additional_lab_screen(l,a),neutropenia_risk_screen(l),platelet_risk_screen(l,l.get('PLT'),'×10³/µL'),renal_risk_screen(l,a,s),glucose_risk_screen(l,s,v.get('avpu')),tls,critical_electrolytes(l,aki,tls[0]>=2,age=a)]
     severity=max([vital['severity'],2 if hard else 0,2 if aki in (2,3) else 1 if aki==1 else 0]+[x[0] for x in checks])
+    # Use the production decision path, retaining independent component diagnostics.
+    from types import SimpleNamespace
+    from clinical_integration import assess_patient, severity_of
+    fields = _profile_fields(p, p.get('oncology', True))
+    key = lambda name: 'QA:'+name
+    state = {'key':'QA', **{key(k):v for k,v in fields.items()}}
+    level, notes, _ = assess_patient(l, p['temp'], p['hr'], s,
+        st=SimpleNamespace(session_state=state), wkey=key, get_weights=lambda: {})
+    severity = severity_of(level)
     db={}; ensure_onco_drug_db(db)
-    return dict(level=LABELS[severity],severity=severity,notes=list(dict.fromkeys(hard+vital['notes']+r['flags']+[n for _,ns in checks for n in ns])),renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))
+    return dict(level=LABELS[severity],severity=severity,notes=notes,renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))
 
-def input_values(case, onco, db, label):
-    p=fixture(case)
-    group=next((g for g, ds in onco.items() if p['diagnosis'] in ds),None)
-    if group is None: raise ValueError('Synthetic diagnosis missing')
-    drugs=[label(k,db) for k in p['drugs'] if k in db]
-    if len(drugs)!=len(p['drugs']): raise ValueError('Synthetic drug missing')
+def _profile_fields(p, oncology):
     d={k:str(v) for k,v in p['labs'].items()}
-    d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),onco_group_manual_v1=group,onco_disease_manual_v1=p['diagnosis'],dx_manual_group_context=group,chemo_show_all=True,chemo_dx_context=(group,p['diagnosis']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if p.get('oncology',case!='TEST096') else '아니오')
+    d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if oncology else '아니오')
     d['age_entry_v2_세']=str(p['age'])
     if 'age_input' in p:
         unit, raw = p['age_input']; d.update(age_unit_v2=unit, age_unit_saved=unit, age_entry_saved=str(raw)); d.pop('age_entry_v2_세',None); d['age_entry_v2_'+unit]=str(raw)
@@ -95,6 +100,16 @@ def input_values(case, onco, db, label):
         d['stx_v2_coag_enabled']=True
         for k,v in p['special'].items():
             d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
+    return d
+
+def input_values(case, onco, db, label):
+    p=fixture(case)
+    group=next((g for g, ds in onco.items() if p['diagnosis'] in ds),None)
+    if group is None: raise ValueError('Synthetic diagnosis missing')
+    drugs=[label(k,db) for k in p['drugs'] if k in db]
+    if len(drugs)!=len(p['drugs']): raise ValueError('Synthetic drug missing')
+    d = _profile_fields(p, p.get('oncology',case!='TEST096'))
+    d.update(onco_group_manual_v1=group,onco_disease_manual_v1=p['diagnosis'],dx_manual_group_context=group,chemo_show_all=True,chemo_dx_context=(group,p['diagnosis']))
     if case in BLIND_CASES:
         d['stx_v2_inflammation_enabled']=True
     return d,drugs
