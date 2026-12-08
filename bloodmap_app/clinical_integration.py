@@ -449,6 +449,43 @@ def plain_reasons(reasons):
     return result
 
 
+def safety_contract(labs, temp, hr, symptoms, st, wkey):
+    """Independent symptom floor and missing-data audit; no persistent severity lock."""
+    from emergency_engine import number, assess
+    from renal_guard import confirmed_age
+    from bloodmap_vital_p0 import vital_inputs, vital_screen
+    state = st.session_state
+    symptoms = dict(symptoms or {})
+    location = state.get(wkey('pain_history_location'))
+    start = state.get(wkey('pain_history_start'))
+    score = number(symptoms.get('pain_score'))
+    # History may describe resolved pain: only promote location when current pain is reported.
+    if score is not None and 0 < score <= 10:
+        if location == '가슴': symptoms['chest_pain'] = True
+        if location == '복부': symptoms['abdominal_pain'] = True
+        if location == '머리' and start == '갑자기' and score >= 7:
+            symptoms['thunderclap'] = True
+    oncology = {'예': True, '아니오': False}.get(state.get(wkey('p_triage_oncology')))
+    flags = assess(labs, temp, symptoms, oncology)
+    _, fever_notes = fever_context(labs, temp, state.get(wkey('vital_fever_history')), oncology)
+    n, notes = home_symptom_screen(labs, symptoms, temp, oncology)
+    if flags or fever_notes:
+        n = max(n, 2)
+        notes.extend('Hard Stop: '+x for x in flags + fever_notes)
+    v = vital_inputs(st, wkey)
+    result = vital_screen(v, confirmed_age(state, wkey), hr, temp, symptoms)
+    n = max(n, result.get('severity', 0))
+    notes.extend(result.get('notes', []))
+    missing = [label for label, value in [('체온', temp), ('심박수', hr), ('혈압(수축기)', v.get('sbp')), ('혈압(이완기)', v.get('dbp')), ('SpO₂', v.get('spo2')), ('호흡수', v.get('rr'))] if number(value) is None]
+    if missing: notes.append('활력징후 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
+    if score is None or score > 10 or score != int(score):
+        notes.append('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음')
+    elif score > 0:
+        absent = [label for key, label in [('onset','발생 시점'),('duration','지속시간'),('start','발생 양상'),('location','위치')] if not state.get(wkey('pain_history_'+key))]
+        if absent: notes.append('통증 상세 문진 미확인: '+', '.join(absent))
+    return n, notes, symptoms
+
+
 def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weights, _trace=None):
     from emergency_engine import sanitize_labs, number as _try_float
     labs, input_errors = sanitize_labs(labs)
@@ -519,6 +556,14 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     if input_errors:
         reasons.extend(input_errors)
         if level.startswith("🟢"): level = "🟧 주의"
+    floor = severity_of(level)
+    safety_notes = []
+    try:
+        safety_floor, safety_notes, symptoms = safety_contract(labs, temp_c, hr, symptoms, st, wkey)
+        floor = max(floor, safety_floor)
+    except Exception:
+        floor = max(floor, 2)
+        safety_notes.append('독립 안전 평가 오류: 정상 판정 불가; 의료진 확인 필요')
     try:
         level, reasons = integrate(level, reasons, labs, temp_c, hr, symptoms, st, wkey)
         if _trace is not None:
@@ -527,10 +572,12 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     except Exception as exc:
         if _trace is not None:
             _trace["integration error type"] = type(exc).__name__
-        from clinical_integration import LABELS, severity_of
         level = LABELS[max(2, severity_of(level))]
         reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
     from emergency_engine import enforce_electrolyte_floor
     from renal_guard import confirmed_age
+    reasons.extend(safety_notes)
+    level = LABELS[max(floor, severity_of(level))]
     level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
+    if _trace is not None: _trace['independent safety floor'] = floor
     return level, reasons, contrib
