@@ -192,6 +192,43 @@ from pathlib import Path
 import importlib.util
 import streamlit as st
 
+# === [P0 PATCH] Single expander guard, installed before any UI ===
+def _install_bloodmap_expander_guard(_st):
+    import os
+    import hmac
+    # Use Streamlit's native bound method, never a previously wrapped function.
+    from streamlit.delta_generator_singletons import DeltaGeneratorSingleton
+    _native = DeltaGeneratorSingleton.instance().main_dg.expander
+    _markers = ("(β", "β)", "베타", "beta", "Beta")
+    _deny = frozenset(("ER 원페이지 PDF (소아)", "내보내기(소아 요약)"))
+
+    class _BlockedBetaContext:
+        def __enter__(self):
+            raise RuntimeError("_beta_blocked")
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def _bloodmap_expander_guard(label, *args, **kwargs):
+        text = str(label or "")
+        if text in _deny or any(marker in text for marker in _markers):
+            try:
+                password = os.environ.get("BETA_PASSWORD", "")
+                typed = _st.session_state.get("_beta_pwd_input") or ""
+                allowed = bool(_st.session_state.get("_beta_enabled", False)) and bool(password) and hmac.compare_digest(typed.encode("utf-8"), password.encode("utf-8"))
+            except Exception:
+                allowed = False
+            if not allowed:
+                return _BlockedBetaContext()
+        return _native(label, *args, **kwargs)
+
+    _st.expander = _bloodmap_expander_guard
+    _st._beta_gate_installed = True
+    _st._beta_gate_password_installed = True
+    _st._beta_gate_denylist_installed = True
+
+_install_bloodmap_expander_guard(st)
+# === [/P0 PATCH] ===
+
 st.markdown("""
 <style>
 /* smooth-scroll */
@@ -3852,36 +3889,7 @@ def _set_beta(val: bool) -> None:
     except Exception:
         pass
 
-# Monkeypatch expander: if beta OFF and title contains beta markers, SKIP body.
-try:
-    import streamlit as _st_beta
-except Exception:
-    _st_beta = None
-
-if _st_beta is not None and not getattr(_st_beta, "_beta_gate_installed", False):
-    try:
-        _orig_expander = getattr(_st_beta, "expander", None)
-
-        class _SkipCtx:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True  # suppress
-
-        def _expander_beta_guard(label, *args, _delegate=_orig_expander, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            if (not _beta_enabled()) and any(tok in text for tok in ("(β", "β)", "베타", "beta", "Beta")):
-                return _SkipCtx()
-            return _delegate(label, *args, **kwargs)
-
-        if callable(_orig_expander):
-            _st_beta.expander = _expander_beta_guard
-            _st_beta._beta_gate_installed = True
-    except Exception:
-        pass
+# Expander protection installed once before rendering (P0 recovery).
 
 # Sidebar toggle (always visible)
 try:
@@ -3955,41 +3963,7 @@ def _beta_password_sidebar():
     except Exception:
         pass
 
-# Strengthen expander guard to require BOTH toggle and password
-try:
-    import streamlit as _st_beta2
-except Exception:
-    _st_beta2 = None
-
-if (_st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False)
-        and not getattr(_st_beta2, "_beta_gate_password_installed", False)):
-    try:
-        _orig_expander2 = getattr(_st_beta2, "expander", None)
-
-        class _SkipCtx2:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True
-
-        def _expander_beta_guard2(label, *args, _delegate=_orig_expander2, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            markers = ("(β", "β)", "베타", "beta", "Beta")
-            needs_beta = any(tok in text for tok in markers)
-            # if it's a beta-marked expander, require both toggle and password
-            if needs_beta and not (_st_beta2.session_state.get("_beta_enabled") and _beta_password_ok()):
-                return _SkipCtx2()
-            return _delegate(label, *args, **kwargs)
-
-        if callable(_orig_expander2):
-            _st_beta2.expander = _expander_beta_guard2
-            _st_beta2._beta_gate_installed = True
-            _st_beta2._beta_gate_password_installed = True
-    except Exception:
-        pass
+# Password enforcement is handled by the unified early guard.
 
 # Render password UI (append-only)
 try:
@@ -4007,53 +3981,7 @@ _BETA_LABEL_DENYLIST = {
     "내보내기(소아 요약)",
 }
 
-try:
-    import streamlit as _st_beta3
-except Exception:
-    _st_beta3 = None
-
-if _st_beta3 is not None and hasattr(_st_beta3, "expander"):
-    try:
-        _orig_expander3 = _st_beta3.expander
-
-        class _SkipCtx3:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True
-
-        def _expander_beta_guard3(label, *args, _delegate=_orig_expander3, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            markers = ("(β", "β)", "베타", "beta", "Beta")
-            is_marked = any(tok in text for tok in markers)
-            in_deny = text in _BETA_LABEL_DENYLIST
-            # Require both toggle and password if marked or denylisted
-            try:
-                import streamlit as st
-                need_protect = is_marked or in_deny
-                if need_protect:
-                    enabled = bool(st.session_state.get("_beta_enabled", False))
-                    # _beta_password_ok may not exist; guard call
-                    ok = False
-                    try:
-                        ok = globals().get("_beta_password_ok", lambda: False)()
-                    except Exception:
-                        ok = False
-                    if not (enabled and ok):
-                        return _SkipCtx3()
-            except Exception:
-                pass
-            return _delegate(label, *args, **kwargs)
-
-        # Install only once
-        if not getattr(_st_beta3, "_beta_gate_denylist_installed", False):
-            _st_beta3.expander = _expander_beta_guard3
-            _st_beta3._beta_gate_denylist_installed = True
-    except Exception:
-        pass
+# Denylist enforcement is handled by the unified early guard.
 # === [/PATCH] ===
 
 
