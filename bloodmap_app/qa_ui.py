@@ -61,7 +61,7 @@ class UIRegression(unittest.TestCase):
 
     def assert_limited_report(self):
         report = self.report()
-        self.assertRegex(report, r'(?m)^- 판정: [^\n]*LEVEL 1 — 주의 및 재평가$')
+        self.assertRegex(report, r'(?m)^- 판정: [^\n]*LEVEL 0 — 평가 제한 / 안전 보장 아님$')
         for reason in ('eGFR 산출 보류', 'AKI 미평가/평가 제한',
                        'ISTH DIC 점수 미평가/평가 제한'):
             self.assertIn(reason, report)
@@ -138,6 +138,33 @@ class UIRegression(unittest.TestCase):
             self.assertNotIn(stale, b)
         for profile in ('QA_ISO_A#7311', 'QA_ISO_B#7312'):
             self.assertNotIn(profile, b)
+
+    def test_pain_score_and_hard_stop(self):
+        self.adult()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assertIn('- 통증 정도: 미입력', self.report())
+        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 0)):
+            self.select('sym_pain_score', score)
+            self.run_app()
+            report = self.report()
+            self.assertRegex(report, rf'(?m)^- 판정: [^\n]*LEVEL {level} —')
+            self.assertIn(f'- 통증 정도: {score}/10점', report)
+            self.assertIn(f'통증 정도: {score}/10점', report.split('병원 전달용 텍스트', 1)[1])
+        self.text('vital_spo2', 85)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3 —')
+
+    def test_pain_profile_isolation(self):
+        self.switch_profile('QA_PAIN_A#7321')
+        self.adult()
+        self.select('sym_pain_score', 8)
+        self.run_app()
+        self.assertIn('- 통증 정도: 8/10점', self.report())
+        self.switch_profile('QA_PAIN_B#7322')
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.adult()
+        self.assert_limited_report()
+        self.assertIn('- 통증 정도: 미입력', self.report())
 
 if __name__ == '__main__':
     ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
