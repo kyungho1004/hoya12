@@ -275,7 +275,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if flags: raise_to(2, ['Hard Stop: '+f for f in flags])
     def special():
         from special_tests import critical_inputs
-        return critical_inputs(raw=True)
+        return critical_inputs(raw=True, state=st.session_state)
     critical = run('특수검사 입력', special, {})
     def coag():
         from emergency_engine import coagulation_screen
