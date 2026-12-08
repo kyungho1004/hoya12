@@ -988,6 +988,25 @@ with t_home:
     oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
     persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
 
+    st.markdown("**복부 · 소화기 · 추가 위험 증상**")
+    st.checkbox('복통', key=wkey("sym_abdominal_pain"))
+    st.checkbox('오른쪽 아랫배 통증', key=wkey("sym_right_lower_abdominal_pain"))
+    st.checkbox('심하거나 빠르게 악화되는 복통', key=wkey("sym_severe_abdominal_pain"))
+    st.checkbox('복부팽만', key=wkey("sym_abdominal_distension"))
+    st.checkbox('설사', key=wkey("sym_diarrhea"))
+    st.checkbox('배변과 방귀가 모두 멈춤', key=wkey("sym_no_stool_gas"))
+    st.checkbox('초록색 담즙성 구토', key=wkey("sym_bilious_vomit"))
+    st.checkbox('오한', key=wkey("sym_chills"))
+    st.checkbox('새로 발생한 경련', key=wkey("sym_new_seizure"))
+    st.checkbox('갑작스러운 한쪽 팔다리 힘 빠짐', key=wkey("sym_focal_weakness"))
+    st.checkbox('삼키기 어려움', key=wkey("sym_swallowing_difficulty"))
+
+    st.markdown("**통증 정도**")
+    st.selectbox("현재 통증 정도 (0~10점)", options=[None, *range(11)], index=0,
+                 format_func=lambda n: "미입력 / 잘 모르겠어요" if n is None else
+                 f"{n}점 — " + ("통증 없음" if n == 0 else "가벼운 통증" if n <= 3 else "중간 정도의 통증" if n <= 6 else "심한 통증"),
+                 key=wkey("sym_pain_score"))
+    st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -998,17 +1017,19 @@ with t_home:
                  ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
                  ("dyspnea", "dyspnea"), ("confusion", "confusion"), ("oliguria", "oliguria"),
                  ("persistent_vomit", "pvomit"), ("petechiae", "petechiae"),
-                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"))}
+                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"), ('abdominal_pain', 'abdominal_pain'), ('right_lower_abdominal_pain', 'right_lower_abdominal_pain'), ('severe_abdominal_pain', 'severe_abdominal_pain'), ('abdominal_distension', 'abdominal_distension'), ('diarrhea', 'diarrhea'), ('no_stool_gas', 'no_stool_gas'), ('bilious_vomit', 'bilious_vomit'), ('chills', 'chills'), ('new_seizure', 'new_seizure'), ('focal_weakness', 'focal_weakness'), ('swallowing_difficulty', 'swallowing_difficulty'))}
+    _home_sym["pain_score"] = st.session_state.get(wkey("sym_pain_score"))
     level_tmp, reasons_tmp, contrib_tmp = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
     # Display-only initial state: never suppress an actual clinical warning.
     def _home_waiting(level, reasons, state, key, lab_names, symptoms):
         from clinical_integration import severity_of
-        if severity_of(level) >= 2 or any(symptoms.values()):
+        if severity_of(level) >= 2 or any(symptoms.values()) or symptoms.get("pain_score") is not None:
             return False
         missing_only = (
             "미평가/미확인: ",
+            "핵심 검사 미평가/미확인: ",
             "eGFR 산출 보류:",
             "AKI 미평가/평가 제한",
             "ISTH DIC 점수 미평가/평가 제한",
@@ -1031,9 +1052,11 @@ with t_home:
         if state.get(key("vital_oxygen")) in ("실내공기", "산소 공급 중"):
             return False
         # Include special-test values, including non-critical selected tests.
-        prefix = str(state.get("key", "guest#PIN")) + ":dic:"
+        prefixes = (key("dic:"), key("stx_v2_"))
         for k in state.keys():
-            if str(k).startswith(prefix):
+            if str(k).startswith(prefixes):
+                if str(k).endswith(("_enabled", "_unit", "_category", "_context", "_reference_confirm")):
+                    continue
                 value = state.get(k)
                 if isinstance(value, bool):
                     if value: return False
@@ -1077,7 +1100,9 @@ with t_home:
         thunderclap=thunderclap,
         visual_change=visual_change,
     )
+    sym.update({k: _home_sym[k] for k in ('abdominal_pain', 'right_lower_abdominal_pain', 'severe_abdominal_pain', 'abdominal_distension', 'diarrhea', 'no_stool_gas', 'bilious_vomit', 'chills', 'new_seizure', 'focal_weakness', 'swallowing_difficulty')})
 
+    sym["pain_score"] = _home_sym["pain_score"]
     alerts = []
     a = _try_float((labs or {}).get("ANC"))
     p = _try_float((labs or {}).get("PLT"))
@@ -2777,9 +2802,22 @@ def _build_hospital_summary(triage):
         "sym_petechiae",
         "sym_thunderclap",
         "sym_visual_change",
+        "sym_abdominal_pain",
+        "sym_right_lower_abdominal_pain",
+        "sym_severe_abdominal_pain",
+        "sym_abdominal_distension",
+        "sym_diarrhea",
+        "sym_no_stool_gas",
+        "sym_bilious_vomit",
+        "sym_chills",
+        "sym_new_seizure",
+        "sym_focal_weakness",
+        "sym_swallowing_difficulty",
     ]
-    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상"]
+    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상", '복통', '오른쪽 아랫배 통증', '심하거나 빠르게 악화되는 복통', '복부팽만', '설사', '배변과 방귀가 모두 멈춤', '초록색 담즙성 구토', '오한', '새로 발생한 경련', '갑작스러운 한쪽 팔다리 힘 빠짐', '삼키기 어려움']
     sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "선택된 증상 없음 (미확인 포함)"
+    _pain = st.session_state.get(wkey("sym_pain_score"))
+    sym_line += "; 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력")
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
@@ -2865,6 +2903,17 @@ with t_report:
         "점상출혈": st.session_state.get(wkey("sym_petechiae"), False),
         "번개치는 듯한 두통": st.session_state.get(wkey("sym_thunderclap"), False),
         "시야 이상/복시/암점": st.session_state.get(wkey("sym_visual_change"), False),
+        '복통': st.session_state.get(wkey("sym_abdominal_pain"), False),
+        '오른쪽 아랫배 통증': st.session_state.get(wkey("sym_right_lower_abdominal_pain"), False),
+        '심하거나 빠르게 악화되는 복통': st.session_state.get(wkey("sym_severe_abdominal_pain"), False),
+        '복부팽만': st.session_state.get(wkey("sym_abdominal_distension"), False),
+        '설사': st.session_state.get(wkey("sym_diarrhea"), False),
+        '배변과 방귀가 모두 멈춤': st.session_state.get(wkey("sym_no_stool_gas"), False),
+        '초록색 담즙성 구토': st.session_state.get(wkey("sym_bilious_vomit"), False),
+        '오한': st.session_state.get(wkey("sym_chills"), False),
+        '새로 발생한 경련': st.session_state.get(wkey("sym_new_seizure"), False),
+        '갑작스러운 한쪽 팔다리 힘 빠짐': st.session_state.get(wkey("sym_focal_weakness"), False),
+        '삼키기 어려움': st.session_state.get(wkey("sym_swallowing_difficulty"), False),
     }
     _report_trace = {} if _synthetic_profile else None
     level, reasons, contrib = emergency_level(
@@ -2883,6 +2932,18 @@ with t_report:
             "petechiae": sym_map["점상출혈"],
             "thunderclap": sym_map["번개치는 듯한 두통"],
             "visual_change": sym_map["시야 이상/복시/암점"],
+            'pain_score': st.session_state.get(wkey("sym_pain_score")),
+            'abdominal_pain': sym_map['복통'],
+            'right_lower_abdominal_pain': sym_map['오른쪽 아랫배 통증'],
+            'severe_abdominal_pain': sym_map['심하거나 빠르게 악화되는 복통'],
+            'abdominal_distension': sym_map['복부팽만'],
+            'diarrhea': sym_map['설사'],
+            'no_stool_gas': sym_map['배변과 방귀가 모두 멈춤'],
+            'bilious_vomit': sym_map['초록색 담즙성 구토'],
+            'chills': sym_map['오한'],
+            'new_seizure': sym_map['새로 발생한 경련'],
+            'focal_weakness': sym_map['갑작스러운 한쪽 팔다리 힘 빠짐'],
+            'swallowing_difficulty': sym_map['삼키기 어려움'],
         },
         _trace=_report_trace,
     )
@@ -3123,7 +3184,7 @@ with t_report:
         st.code(qr_text, language="text")
         qr_png = _qr_image_bytes(qr_text)
         if qr_png:
-            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", use_column_width=False)
+            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width="content")
             st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
         else:
             st.info("QR 생성 실패(용량 초과 또는 라이브러리 오류 가능). 위 전체 텍스트를 공유하세요.")
@@ -3144,6 +3205,8 @@ with t_report:
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
         lines.append(f"- 판정: {level}")
+        _pain = st.session_state.get(wkey("sym_pain_score"))
+        lines.append("- 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력"))
         if _critical_report:
             lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
         if _unsafe_swallow:
