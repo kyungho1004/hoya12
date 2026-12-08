@@ -222,6 +222,49 @@ def additional_lab_screen(labs, age=None):
             notes.append(f'{label} {key} {n:g} {unit}: '+('즉시 의료진 평가' if urgent else '치료팀에 신속히 문의 및 재검')+'; 연령·검사실 기준 및 임상 상태 확인. 확진 아님.')
     return severity, notes
 
+def home_symptom_screen(labs, symptoms, temp=None, oncology=None):
+    """Conservative symptom triage; provisional policy, not a diagnosis."""
+    from emergency_engine import number
+    s = symptoms or {}
+    level, notes = 0, []
+    def add(n, text):
+        nonlocal level
+        level = max(level, n)
+        notes.append(text)
+    pain = any(s.get(k) is True for k in ('abdominal_pain','right_lower_abdominal_pain','severe_abdominal_pain'))
+    raw_pain = s.get('pain_score')
+    score = number(raw_pain) if not isinstance(raw_pain, bool) else None
+    if raw_pain is not None and (score is None or score > 10 or score != int(score)):
+        add(1, '통증 정도 입력 확인 필요: 0~10점 정수로 입력')
+        score = None
+    if score is not None and score > 0:
+        add(1, '통증 보고: 위치·발생 시간·동반 증상 확인')
+        if score >= 7:
+            add(2, '심한 통증 보고: 신속한 응급 평가 필요')
+    if pain and score == 0:
+        add(1, '복통 선택과 통증 0점이 상충: 현재 증상 재확인')
+    anc, temperature = number(labs.get('ANC')), number(temp)
+    if pain:
+        add(1, '복통: 치료팀에 신속히 문의; 위치·강도·지속시간 및 동반 증상 확인')
+    if s.get('right_lower_abdominal_pain') or s.get('severe_abdominal_pain'):
+        add(2, '국소 또는 심한 복통: 급성 복부 질환 가능, 즉시 응급 평가')
+    if pain and anc is not None and anc < 500:
+        add(2, '중증 호중구감소와 복통: 발열이 없어도 호중구감소성 장염 등 감염 가능, 즉시 응급 평가')
+    if pain and (oncology is True or (temperature is not None and temperature >= 38)):
+        add(2, '암 치료 환자 또는 발열 동반 복통: 즉시 치료팀 연락 및 응급 평가')
+    if s.get('abdominal_distension') or s.get('diarrhea') or s.get('chills'):
+        add(1, '복부팽만·설사·오한 중 선택된 증상: 치료팀에 신속히 문의')
+    if s.get('chills') and (oncology is True or (anc is not None and anc < 500)):
+        add(2, '암 치료 또는 중증 호중구감소 중 오한: 감염 가능, 즉시 응급 평가')
+    if s.get('bilious_vomit') or (s.get('no_stool_gas') and (pain or s.get('abdominal_distension') or s.get('persistent_vomit'))):
+        add(2, '담즙성 구토 또는 장폐색 의심 증상 조합: 즉시 응급 평가')
+    elif s.get('no_stool_gas'):
+        add(1, '배변·방귀 중단: 치료팀에 신속히 문의')
+    if s.get('new_seizure') or s.get('focal_weakness'):
+        add(3, '새 경련 또는 갑작스러운 편측 근력저하: 즉시 119 또는 의료기관 내 응급 평가')
+    return level, notes
+
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -261,6 +304,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         nonlocal severity
         severity = max(severity, n)
         reasons.extend(messages)
+    raise_to(*run("홈 추가 증상", lambda: home_symptom_screen(labs, symptoms, temp, {"예":True,"아니오":False}.get(st.session_state.get(wkey("p_triage_oncology")))), (0, [])))
     raise_to(*neutropenia_risk_screen(labs))
     plt_severity, plt_notes = run('혈소판 위험 선별', lambda: platelet_risk_screen(labs, st.session_state.get(wkey('PLT')), st.session_state.get(wkey('plt_input_unit_v1'))), (0, []))
     raise_to(plt_severity, plt_notes)
@@ -318,7 +362,9 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         if aki in (2, 3):
             reasons.append('AKI 동반 전해질 이상: 교정 전 신기능 및 반복 검사 확인, 의료진 감독하 교정; 자가 교정 금지')
     for note in renal.get('notes', []):
-        if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
+        if note.startswith('eGFR 산출 보류:'):
+            reasons.append(note)  # Missing prerequisites are not a clinical abnormality.
+        elif '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
     def check_coag():
         from emergency_engine import validate_coag_inputs
         return validate_coag_inputs(critical)
