@@ -101,6 +101,32 @@ class OfflineClinicalQA(unittest.TestCase):
                 self.assertFalse(any('평가 오류' in n for n in notes),notes)
                 if marker: self.assertTrue(any(marker in n for n in notes),notes)
 
+    def test_blind_014(self):
+        from test_patient import fixture, input_values, evaluate_case, BLIND_CONTEXT
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from special_tests import critical_inputs
+        p=fixture('BLIND-014'); db={}; ensure_onco_drug_db(db)
+        fields, drugs=input_values('BLIND-014',build_onco_map(),db,display_label)
+        profile='QA#BLIND014'
+        state={'key':profile, **{profile+':'+k:v for k,v in fields.items()}}
+        self.assertEqual(len(drugs),2)
+        self.assertEqual(critical_inputs(state=state)['lactate'],2.3)
+        self.assertEqual(state[profile+':stx_v2_pct'],'0.18')
+        self.assertNotIn('pct',critical_inputs(state=state))  # not a critical-engine input
+        env=source_functions(state)
+        labs=dict(p['labs']); labs['PLT'],err=env['normalize_platelet'](fields['PLT'],fields['plt_input_unit_v1'])
+        self.assertFalse(err)
+        level,notes,_=env['emergency_level'](labs,fields['cur_temp'],fields['cur_hr'],p['symptoms'])
+        actual=int(re.search(r'LEVEL\s+([0-3])\b',level).group(1))
+        print('BLIND-014 production report:',level,notes)
+        print('BLIND-014 synthetic:',evaluate_case(p)['severity'])
+        self.assertGreaterEqual(actual,2)
+        self.assertFalse(any('평가 오류' in n for n in notes),notes)
+        self.assertTrue(any('호중구' in n for n in notes),notes)
+        self.assertIn('맹장벽',BLIND_CONTEXT['BLIND-014']['imaging'])
+        print('BLIND-014 imaging and abdominal symptoms: reference only; not integrated in report engine')
+
     def test_sequence(self):
         _,state=raw_case({}, {})
         for labs,fields,expected in [({}, {},0),({'ANC':780},{},1),
@@ -119,6 +145,23 @@ class OfflineClinicalQA(unittest.TestCase):
                     actual,notes=assess(labs,{}, {})
                     self.assertEqual(actual,expected,notes)
                     self.assertTrue(any('통합 평가 오류' in n for n in notes),notes)
+
+    def test_independent_safety_contract(self):
+        for labs, fields, sym, expected in [
+            ({}, {'vital_spo2':'85'}, {'pain_score':0}, 3),
+            ({'ANC':120}, {'cur_temp':'38.2'}, {'pain_score':0}, 2),
+            ({}, {'pain_history_location':'가슴'}, {'pain_score':1}, 2),
+            ({'ANC':120}, {'pain_history_location':'복부'}, {'pain_score':1}, 2),
+        ]:
+            with self.subTest(fields=fields):
+                with patch('clinical_integration.integrate', return_value=('⚪ LEVEL 0', [])):
+                    self.assertEqual(assess(labs,fields,sym)[0],expected)
+        level, notes = assess({}, {}, {})
+        self.assertEqual(level,0)
+        self.assertTrue(any('통증 정도 미평가' in n for n in notes))
+        self.assertFalse(any('통증 정도 미평가' in n for n in assess({}, {}, {'pain_score':0})[1]))
+        self.assertTrue(any('통증 상세 문진 미확인' in n for n in assess({}, {}, {'pain_score':1})[1]))
+        self.assertEqual(assess({}, {'pain_history_location':'가슴'}, {'pain_score':0})[0],0)
 
     def test_profile_isolation(self):
         from test_patient import clear
