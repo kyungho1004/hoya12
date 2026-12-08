@@ -988,6 +988,19 @@ with t_home:
     oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
     persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
 
+    st.markdown("**복부 · 소화기 · 추가 위험 증상**")
+    st.checkbox('복통', key=wkey("sym_abdominal_pain"))
+    st.checkbox('오른쪽 아랫배 통증', key=wkey("sym_right_lower_abdominal_pain"))
+    st.checkbox('심하거나 빠르게 악화되는 복통', key=wkey("sym_severe_abdominal_pain"))
+    st.checkbox('복부팽만', key=wkey("sym_abdominal_distension"))
+    st.checkbox('설사', key=wkey("sym_diarrhea"))
+    st.checkbox('배변과 방귀가 모두 멈춤', key=wkey("sym_no_stool_gas"))
+    st.checkbox('초록색 담즙성 구토', key=wkey("sym_bilious_vomit"))
+    st.checkbox('오한', key=wkey("sym_chills"))
+    st.checkbox('새로 발생한 경련', key=wkey("sym_new_seizure"))
+    st.checkbox('갑작스러운 한쪽 팔다리 힘 빠짐', key=wkey("sym_focal_weakness"))
+    st.checkbox('삼키기 어려움', key=wkey("sym_swallowing_difficulty"))
+
     st.subheader("응급도 요약")
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
@@ -998,7 +1011,7 @@ with t_home:
                  ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
                  ("dyspnea", "dyspnea"), ("confusion", "confusion"), ("oliguria", "oliguria"),
                  ("persistent_vomit", "pvomit"), ("petechiae", "petechiae"),
-                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"))}
+                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"), ('abdominal_pain', 'abdominal_pain'), ('right_lower_abdominal_pain', 'right_lower_abdominal_pain'), ('severe_abdominal_pain', 'severe_abdominal_pain'), ('abdominal_distension', 'abdominal_distension'), ('diarrhea', 'diarrhea'), ('no_stool_gas', 'no_stool_gas'), ('bilious_vomit', 'bilious_vomit'), ('chills', 'chills'), ('new_seizure', 'new_seizure'), ('focal_weakness', 'focal_weakness'), ('swallowing_difficulty', 'swallowing_difficulty'))}
     level_tmp, reasons_tmp, contrib_tmp = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
@@ -1009,6 +1022,7 @@ with t_home:
             return False
         missing_only = (
             "미평가/미확인: ",
+            "핵심 검사 미평가/미확인: ",
             "eGFR 산출 보류:",
             "AKI 미평가/평가 제한",
             "ISTH DIC 점수 미평가/평가 제한",
@@ -1031,9 +1045,11 @@ with t_home:
         if state.get(key("vital_oxygen")) in ("실내공기", "산소 공급 중"):
             return False
         # Include special-test values, including non-critical selected tests.
-        prefix = str(state.get("key", "guest#PIN")) + ":dic:"
+        prefixes = (key("dic:"), key("stx_v2_"))
         for k in state.keys():
-            if str(k).startswith(prefix):
+            if str(k).startswith(prefixes):
+                if str(k).endswith(("_enabled", "_unit", "_category", "_context", "_reference_confirm")):
+                    continue
                 value = state.get(k)
                 if isinstance(value, bool):
                     if value: return False
@@ -1077,6 +1093,7 @@ with t_home:
         thunderclap=thunderclap,
         visual_change=visual_change,
     )
+    sym.update({k: _home_sym[k] for k in ('abdominal_pain', 'right_lower_abdominal_pain', 'severe_abdominal_pain', 'abdominal_distension', 'diarrhea', 'no_stool_gas', 'bilious_vomit', 'chills', 'new_seizure', 'focal_weakness', 'swallowing_difficulty')})
 
     alerts = []
     a = _try_float((labs or {}).get("ANC"))
@@ -2777,8 +2794,19 @@ def _build_hospital_summary(triage):
         "sym_petechiae",
         "sym_thunderclap",
         "sym_visual_change",
+        "sym_abdominal_pain",
+        "sym_right_lower_abdominal_pain",
+        "sym_severe_abdominal_pain",
+        "sym_abdominal_distension",
+        "sym_diarrhea",
+        "sym_no_stool_gas",
+        "sym_bilious_vomit",
+        "sym_chills",
+        "sym_new_seizure",
+        "sym_focal_weakness",
+        "sym_swallowing_difficulty",
     ]
-    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상"]
+    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상", '복통', '오른쪽 아랫배 통증', '심하거나 빠르게 악화되는 복통', '복부팽만', '설사', '배변과 방귀가 모두 멈춤', '초록색 담즙성 구토', '오한', '새로 발생한 경련', '갑작스러운 한쪽 팔다리 힘 빠짐', '삼키기 어려움']
     sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "선택된 증상 없음 (미확인 포함)"
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
@@ -2865,6 +2893,17 @@ with t_report:
         "점상출혈": st.session_state.get(wkey("sym_petechiae"), False),
         "번개치는 듯한 두통": st.session_state.get(wkey("sym_thunderclap"), False),
         "시야 이상/복시/암점": st.session_state.get(wkey("sym_visual_change"), False),
+        '복통': st.session_state.get(wkey("sym_abdominal_pain"), False),
+        '오른쪽 아랫배 통증': st.session_state.get(wkey("sym_right_lower_abdominal_pain"), False),
+        '심하거나 빠르게 악화되는 복통': st.session_state.get(wkey("sym_severe_abdominal_pain"), False),
+        '복부팽만': st.session_state.get(wkey("sym_abdominal_distension"), False),
+        '설사': st.session_state.get(wkey("sym_diarrhea"), False),
+        '배변과 방귀가 모두 멈춤': st.session_state.get(wkey("sym_no_stool_gas"), False),
+        '초록색 담즙성 구토': st.session_state.get(wkey("sym_bilious_vomit"), False),
+        '오한': st.session_state.get(wkey("sym_chills"), False),
+        '새로 발생한 경련': st.session_state.get(wkey("sym_new_seizure"), False),
+        '갑작스러운 한쪽 팔다리 힘 빠짐': st.session_state.get(wkey("sym_focal_weakness"), False),
+        '삼키기 어려움': st.session_state.get(wkey("sym_swallowing_difficulty"), False),
     }
     _report_trace = {} if _synthetic_profile else None
     level, reasons, contrib = emergency_level(
@@ -2883,6 +2922,17 @@ with t_report:
             "petechiae": sym_map["점상출혈"],
             "thunderclap": sym_map["번개치는 듯한 두통"],
             "visual_change": sym_map["시야 이상/복시/암점"],
+            'abdominal_pain': sym_map['복통'],
+            'right_lower_abdominal_pain': sym_map['오른쪽 아랫배 통증'],
+            'severe_abdominal_pain': sym_map['심하거나 빠르게 악화되는 복통'],
+            'abdominal_distension': sym_map['복부팽만'],
+            'diarrhea': sym_map['설사'],
+            'no_stool_gas': sym_map['배변과 방귀가 모두 멈춤'],
+            'bilious_vomit': sym_map['초록색 담즙성 구토'],
+            'chills': sym_map['오한'],
+            'new_seizure': sym_map['새로 발생한 경련'],
+            'focal_weakness': sym_map['갑작스러운 한쪽 팔다리 힘 빠짐'],
+            'swallowing_difficulty': sym_map['삼키기 어려움'],
         },
         _trace=_report_trace,
     )
