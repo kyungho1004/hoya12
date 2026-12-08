@@ -892,7 +892,7 @@ def _render_pain_score(key):
                  key=key, on_change=_sync_pain_score, args=(key,))
     st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
 
-# [Pain UI v4] Structured, optional history; documentation only.
+# [Pain UI v4 + P0] Structured history feeds the independent safety floor.
 _PAIN_HISTORY = (
     ("onset", "언제부터 아팠나요?", ("방금", "오늘", "어제", "2~7일 전", "1~4주 전", "1개월 이상 전")),
     ("duration", "한 번 아플 때 얼마나 지속되나요?", ("수초", "수분", "30분 미만", "30분~1시간", "1시간 이상", "계속 지속")),
@@ -916,7 +916,7 @@ def _pain_history_summary():
 
 def _render_pain_history():
     st.markdown("**통증 상세 문진**")
-    st.caption("아는 항목만 선택하세요. 현재 통증이 없어도 이전 통증을 기록할 수 있습니다. 상세 문진은 기록용이며 응급 증상은 아래 증상 목록에도 선택하세요.")
+    st.caption("아는 항목만 선택하세요. 현재 통증이 없어도 이전 통증을 기록할 수 있습니다. 현재 통증의 지속시간·악화 여부는 응급 평가에 반영됩니다. 응급 증상은 아래 증상 목록에도 선택하세요. 경보를 기다리거나 시간 기준까지 참지 마세요.")
     for name, label, options in _PAIN_HISTORY:
         st.selectbox(label, [None, *options], format_func=lambda v: "미입력 / 잘 모르겠어요" if v is None else v, key=wkey("pain_history_" + name))
 
