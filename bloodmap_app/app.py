@@ -892,6 +892,34 @@ def _render_pain_score(key):
                  key=key, on_change=_sync_pain_score, args=(key,))
     st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
 
+# [Pain UI v4] Structured, optional history; documentation only.
+_PAIN_HISTORY = (
+    ("onset", "언제부터 아팠나요?", ("방금", "오늘", "어제", "2~7일 전", "1~4주 전", "1개월 이상 전")),
+    ("duration", "한 번 아플 때 얼마나 지속되나요?", ("수초", "수분", "30분 미만", "30분~1시간", "1시간 이상", "계속 지속")),
+    ("start", "어떻게 시작됐나요?", ("갑자기", "서서히")),
+    ("location", "가장 아픈 위치", ("머리", "목", "가슴", "복부", "등·허리", "팔·다리", "전신", "기타")),
+    ("quality", "어떤 느낌인가요?", ("찌르는 듯함", "쥐어짜는 듯함", "욱신거림", "타는 듯함", "둔한 통증", "전기가 오는 듯함", "기타")),
+    ("pattern", "통증 지속 양상", ("계속 아픔", "간헐적으로 아픔")),
+    ("trend", "통증 변화", ("악화", "비슷함", "호전")),
+    ("worse", "통증이 심해지는 요인", ("움직임", "호흡·기침", "식사", "누르기", "특별한 요인 없음", "기타")),
+    ("relief", "통증이 줄어드는 요인", ("휴식", "자세 변경", "진통제", "특별한 요인 없음", "기타")),
+    ("radiation", "다른 부위로 통증이 퍼지나요?", ("아니요", "예 — 팔·어깨", "예 — 등", "예 — 턱·목", "예 — 다리", "예 — 기타")),
+)
+
+def _pain_history_summary():
+    parts = []
+    for name, label, options in _PAIN_HISTORY:
+        value = st.session_state.get(wkey("pain_history_" + name))
+        if value in options:
+            parts.append(label + ": " + value)
+    return "; ".join(parts) or "미입력"
+
+def _render_pain_history():
+    st.markdown("**통증 상세 문진**")
+    st.caption("아는 항목만 선택하세요. 현재 통증이 없어도 이전 통증을 기록할 수 있습니다. 상세 문진은 기록용이며 응급 증상은 아래 증상 목록에도 선택하세요.")
+    for name, label, options in _PAIN_HISTORY:
+        st.selectbox(label, [None, *options], format_func=lambda v: "미입력 / 잘 모르겠어요" if v is None else v, key=wkey("pain_history_" + name))
+
 # Synchronize before either widget is instantiated on this rerun.
 _pain_key = wkey("sym_pain_score")
 _pain_mirror_key = wkey("sym_pain_score_vitals")
@@ -899,13 +927,17 @@ st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
 
 # Pain controls are rendered at the top of each tab, before other inputs.
 with t_home:
-    st.caption("환자 상태 평가 · Pain UI v3")
+    st.caption("환자 상태 평가 · Pain UI v4")
     _render_pain_score(_pain_key)
+    with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
+        _render_pain_history()
 
 with t_vitals:
     st.subheader("활력징후")
     st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 119 신고가 우선입니다.")
     _render_pain_score(_pain_mirror_key)
+    st.caption("상세 문진은 홈에서 입력하세요. 아래는 동일 환자의 기록입니다.")
+    st.write(_pain_history_summary())
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -2835,6 +2867,7 @@ def _build_hospital_summary(triage):
     sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "선택된 증상 없음 (미확인 포함)"
     _pain = st.session_state.get(wkey("sym_pain_score"))
     sym_line += "; 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력")
+    sym_line += "; 통증 상세: " + _pain_history_summary()
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
@@ -3224,6 +3257,7 @@ with t_report:
         lines.append(f"- 판정: {level}")
         _pain = st.session_state.get(wkey("sym_pain_score"))
         lines.append("- 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력"))
+        lines.append("- 통증 상세: " + _pain_history_summary())
         if _critical_report:
             lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
         if _unsafe_swallow:

@@ -162,9 +162,43 @@ class UIRegression(unittest.TestCase):
         self.assertIn('- 통증 정도: 8/10점', self.report())
         self.switch_profile('QA_PAIN_B#7322')
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
         self.adult()
         self.assert_limited_report()
         self.assertIn('- 통증 정도: 미입력', self.report())
+
+    def test_pain_two_way_sync(self):
+        self.adult()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
+        self.select('sym_pain_score', 7)
+        self.run_app()
+        self.assertEqual(self.widget('selectbox', 'sym_pain_score_vitals').value, 7)
+        self.select('sym_pain_score_vitals', 3)
+        self.run_app()
+        self.assertEqual(self.widget('selectbox', 'sym_pain_score').value, 3)
+        self.assertIn('- 통증 정도: 3/10점', self.report())
+        self.select('sym_pain_score_vitals', None)
+        self.run_app()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assert_limited_report()
+
+    def test_pain_history_report_and_isolation(self):
+        self.switch_profile('QA_HISTORY_A#7331')
+        self.adult()
+        self.select('pain_history_onset', '오늘')
+        self.select('pain_history_duration', '수분')
+        self.select('pain_history_location', '복부')
+        self.run_app()
+        report = self.report()
+        for value in ('언제부터 아팠나요?: 오늘', '한 번 아플 때 얼마나 지속되나요?: 수분', '가장 아픈 위치: 복부'):
+            self.assertIn(value, report)
+            self.assertIn(value, report.split('병원 전달용 텍스트', 1)[1])
+        self.text('vital_spo2', 85)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3 —')
+        self.switch_profile('QA_HISTORY_B#7332')
+        self.assertIsNone(self.widget('selectbox', 'pain_history_onset').value)
+        self.assertIn('- 통증 상세: 미입력', self.report())
 
 if __name__ == '__main__':
     ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
