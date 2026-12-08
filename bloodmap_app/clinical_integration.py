@@ -318,7 +318,9 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         if aki in (2, 3):
             reasons.append('AKI 동반 전해질 이상: 교정 전 신기능 및 반복 검사 확인, 의료진 감독하 교정; 자가 교정 금지')
     for note in renal.get('notes', []):
-        if '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
+        if note.startswith('eGFR 산출 보류:'):
+            reasons.append(note)  # Missing prerequisites are not a clinical abnormality.
+        elif '입력 확인 필요' in note or '조합 재확인 필요' in note: raise_to(1, [note])
     def check_coag():
         from emergency_engine import validate_coag_inputs
         return validate_coag_inputs(critical)

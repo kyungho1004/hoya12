@@ -1009,6 +1009,7 @@ with t_home:
             return False
         missing_only = (
             "미평가/미확인: ",
+            "핵심 검사 미평가/미확인: ",
             "eGFR 산출 보류:",
             "AKI 미평가/평가 제한",
             "ISTH DIC 점수 미평가/평가 제한",
@@ -1031,9 +1032,11 @@ with t_home:
         if state.get(key("vital_oxygen")) in ("실내공기", "산소 공급 중"):
             return False
         # Include special-test values, including non-critical selected tests.
-        prefix = str(state.get("key", "guest#PIN")) + ":dic:"
+        prefixes = (key("dic:"), key("stx_v2_"))
         for k in state.keys():
-            if str(k).startswith(prefix):
+            if str(k).startswith(prefixes):
+                if str(k).endswith(("_enabled", "_unit", "_category", "_context", "_reference_confirm")):
+                    continue
                 value = state.get(k)
                 if isinstance(value, bool):
                     if value: return False
