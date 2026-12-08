@@ -70,10 +70,10 @@ def input_values(case, onco, db, label):
     if p['special']:
         d['stx:selected']=['coag','lactate']; d['stx:selected:widget']=['coag','lactate']
         for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
-        # Preserve legacy keys and populate the restored special_tests UI keys.
+        # Populate the active profile-scoped special-test widgets as well.
         d['stx_v2_coag_enabled']=True
         for k,v in p['special'].items():
-            d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
+            if v is not None: d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
     return d,drugs
 
 # Momentary widgets cannot be assigned through Streamlit session_state.
@@ -103,17 +103,11 @@ def render(st,onco,db,label):
             else: st.caption('관리자 비밀번호를 입력하세요.')
         else:
             st.success('입력 확인 — 관리자 인증 완료')
-            # Versioned widget key avoids stale V1/V2 selection state.
-            st.caption('CASES300-V2.2 — 선택 UI 패치')
-            try:
-                case=st.selectbox('가상환자 선택', options=list(CASES), index=0,
-                                  format_func=lambda k: k+' — '+CASES.get(k,k),
-                                  key='__synthetic_case_v22')
-            except Exception as exc:
-                st.error('가상환자 선택 UI 오류: '+type(exc).__name__+' — '+str(exc))
-                clear(st)
-                return None
-            st.caption(f'등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
+            st.caption(f'CASES300-V2 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
+            with st.expander('가상환자 모듈 진단'):
+                import synthetic_cases as _catalogue
+                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
+            case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
                 clear(st)
@@ -126,9 +120,6 @@ def render(st,onco,db,label):
                 ss['__synthetic_drugs']=drugs
                 for k,v in values.items(): ss[profile+':'+k]=v
             if st.button('가상환자 지우기 / 실제 환자로 복귀',key='__synthetic_clear'): clear(st)
-            if st.checkbox('가상환자 모듈 진단 표시', key='__synthetic_diag_show'):
-                import synthetic_cases as _catalogue
-                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
         if not ok: clear(st)
     if ss.get('__synthetic_profile'):
         st.warning('🧪 가상환자 전용 — '+ss['__synthetic_loaded']+' / 실제 진료 사용 금지 / 외부 기록 저장 차단')
