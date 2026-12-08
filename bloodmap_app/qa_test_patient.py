@@ -86,6 +86,36 @@ class ExpandedQA(unittest.TestCase):
                 kind=ALL_EXTRA[case][2]; expected=ALL_EXTRA[case][3]
                 floor=expected if kind in ('anc','plt','electrolyte','glucose','vital','tls','additional') else (2 if expected>=2 else expected) if kind=='aki' else 2 if kind=='fn' and expected else 2 if kind=='dic' and expected>=5 else 0
                 self.assertGreaterEqual(severity_of(level),floor)
+    def test_real_special_widget_route(self):
+        from special_tests import critical_inputs
+        from emergency_engine import coagulation_screen, number
+        from clinical_integration import integrate, severity_of
+        from onco_map import build_onco_map
+        from drug_db import ensure_onco_drug_db, display_label
+        from types import SimpleNamespace
+        from synthetic_cases import ALL_EXTRA
+        db={}; ensure_onco_drug_db(db)
+        cases=['TEST095','TEST098','TEST096']+[c for c in ALL_EXTRA if fixture(c)['special']]
+        for case in cases:
+            with self.subTest(case=case):
+                p=fixture(case); d,_=input_values(case,build_onco_map(),db,display_label)
+                state={'key':'synthetic', **{'synthetic:'+k:v for k,v in d.items()}}
+                wkey=lambda k:'synthetic:'+k
+                actual=critical_inputs(raw=True,state=state)
+                if p['special']:
+                    for k,v in p['special'].items():
+                        self.assertEqual(actual[k] if isinstance(v,(bool,str)) else number(actual[k]),v)
+                    self.assertEqual(coagulation_screen(p['labs'],actual),coagulation_screen(p['labs'],p['special']))
+                else: self.assertEqual(actual,{})
+                level,notes=integrate('LEVEL 0',[],p['labs'],p['temp'],p['hr'],p['symptoms'],SimpleNamespace(session_state=state),wkey)
+                self.assertFalse(any('평가 오류:' in n for n in notes),notes)
+                flags,_=coagulation_screen(p['labs'],actual)
+                for flag in flags: self.assertIn('Hard Stop: '+flag,notes)
+                if flags: self.assertGreaterEqual(severity_of(level),2)
+                state['key']='other'
+                self.assertEqual(critical_inputs(raw=True,state=state),{})
+                state['key']='synthetic'; state[wkey('stx_v2_coag_enabled')]=False
+                self.assertEqual(critical_inputs(raw=True,state=state),{})
     def test_unique_and_isolated(self):
         import json
         from synthetic_cases import EXTRA
