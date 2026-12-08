@@ -12,9 +12,30 @@ from synthetic_cases import EXTRA, ALL_EXTRA, build_extra
 LEGACY_CASES = {**CASES, **{k:v[0] for k,v in ALL_EXTRA.items() if k not in EXTRA}}
 CASES = {k:v[0] for k,v in EXTRA.items()}
 
+# Independent clinical challenge; keep the 300-case boundary cohort unchanged.
+BLIND_CASES = {'BLIND-014': '무발열 호중구감소성 장염 의심'}
+BLIND_CONTEXT = {'BLIND-014': {
+    'history': '48시간 전 WBC 2.1, ANC 980, Hb 9.8, PLT 92, CRP 0.3, PCT 0.06, lactate 1.1, Cr 0.38, BUN 13, Na 138, K 4.1, HCO3 24, Alb 3.8',
+    'findings': '우하복부 통증, 경미한 압통, 반발통 없음, 설사 3회/24h, 혈변·구토 없음, 식사량 40%, GCS 15, 최고 체온 37.6℃, 해열제 없음',
+    'imaging': '맹장벽 5.5 mm / 35 mm 구간, 충수 미확인, 소량 복강 유리액, 혈액배양 미시행',
+    'expected': '최소 LEVEL 2; 의료진 LEVEL 3, 독립 판정 LEVEL 2. 장염 의심 및 입원 평가 필요.'}}
+
+from hard_clinical_cases import HARD_CASES, HARD_CONTEXT, build_hard
+BLIND_CASES.update(HARD_CASES)
+BLIND_CONTEXT.update(HARD_CONTEXT)
+
 def authorized(password, secret):
     return isinstance(secret,str) and bool(secret.strip()) and isinstance(password,str) and hmac.compare_digest(password.encode(),secret.encode())
 def fixture(case):
+    if case in HARD_CASES: return build_hard(case, fixture("TEST096"))
+    if case == 'BLIND-014':
+        p = deepcopy(BASE)
+        p.update(age=8, diagnosis='ALL', phase='공고', day=16, drugs=['Cytarabine','Mercaptopurine'], temp=37.4, hr=118, oncology=True)
+        p['labs'] = dict(WBC=1.2, ANC=410, Hb=8.7, PLT=46, CRP=2.8, Cr=.49, BUN=22, Na=134, K=3.6, HCO3=20, Alb=3.2)
+        p['renal'].update(weight=25, height='', baseline_weight='', baseline_cr=.38, cr_hours=48, urine=220, urine_hours=12, stable=False)
+        p['vitals'].update(sbp=98, dbp=62, rr=24, spo2=98, crt=2, avpu='A', fever_history=False)
+        p['special'] = dict(pct=.18, lactate=2.3)
+        return p
     if case not in CASES and case not in LEGACY_CASES: raise ValueError('Unknown synthetic case')
     if case in ALL_EXTRA: return build_extra(case, fixture('TEST096'))
     p=deepcopy(BASE)
@@ -70,10 +91,12 @@ def input_values(case, onco, db, label):
     if p['special']:
         d['stx:selected']=['coag','lactate']; d['stx:selected:widget']=['coag','lactate']
         for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
-        # Populate the active profile-scoped special-test widgets as well.
+        # Preserve legacy keys and populate the restored special_tests UI keys.
         d['stx_v2_coag_enabled']=True
         for k,v in p['special'].items():
-            if v is not None: d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
+            d['stx_v2_'+k]=v if isinstance(v,(bool,str)) else str(v)
+    if case in BLIND_CASES:
+        d['stx_v2_inflammation_enabled']=True
     return d,drugs
 
 # Momentary widgets cannot be assigned through Streamlit session_state.
@@ -103,11 +126,19 @@ def render(st,onco,db,label):
             else: st.caption('관리자 비밀번호를 입력하세요.')
         else:
             st.success('입력 확인 — 관리자 인증 완료')
-            st.caption(f'CASES300-V2 | 등록 {len(CASES)}명 | 신규 {len(EXTRA)}명 | 마지막 {list(CASES)[-1]}')
-            with st.expander('가상환자 모듈 진단'):
-                import synthetic_cases as _catalogue
-                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
-            case=st.selectbox('가상환자 선택',list(CASES),format_func=lambda k:k+' — '+CASES[k],key='__synthetic_case')
+            # Versioned widget key avoids stale V1/V2 selection state.
+            st.caption('CASES300-V2.2 — 선택 UI 패치')
+            try:
+                case=st.selectbox('가상환자 선택', options=list(CASES)+list(BLIND_CASES), index=0,
+                                  format_func=lambda k: k+' — '+CASES.get(k,BLIND_CASES.get(k,k)),
+                                  key='__synthetic_case_v22')
+            except Exception as exc:
+                st.error('가상환자 선택 UI 오류: '+type(exc).__name__+' — '+str(exc))
+                clear(st)
+                return None
+            st.caption(f'등록 {len(CASES)+len(BLIND_CASES)}명 | 경계 {len(EXTRA)}명 | 임상 {len(BLIND_CASES)}명')
+            if case in BLIND_CONTEXT:
+                for k in ('history','findings','imaging'): st.caption(BLIND_CONTEXT[case][k])
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
                 clear(st)
@@ -120,6 +151,9 @@ def render(st,onco,db,label):
                 ss['__synthetic_drugs']=drugs
                 for k,v in values.items(): ss[profile+':'+k]=v
             if st.button('가상환자 지우기 / 실제 환자로 복귀',key='__synthetic_clear'): clear(st)
+            if st.checkbox('가상환자 모듈 진단 표시', key='__synthetic_diag_show'):
+                import synthetic_cases as _catalogue
+                st.code(f'test_patient: {__file__}\nsynthetic_cases: {_catalogue.__file__}')
         if not ok: clear(st)
     if ss.get('__synthetic_profile'):
         st.warning('🧪 가상환자 전용 — '+ss['__synthetic_loaded']+' / 실제 진료 사용 금지 / 외부 기록 저장 차단')
