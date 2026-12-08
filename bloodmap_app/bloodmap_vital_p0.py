@@ -69,7 +69,9 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         ('체온', temp, lambda n: n < 20),
         ('심박수', hr, lambda n: n > 350),
         ('호흡수', v.get('rr'), lambda n: n > 200),
-        ('수축기 혈압', v.get('sbp'), lambda n: n == 0),
+        ('수축기 혈압', v.get('sbp'), lambda n: n == 0 or n > 350),
+        ('이완기 혈압', v.get('dbp'), lambda n: n > 250),
+        ('CRT', v.get('crt'), lambda n: n > 120),
     ):
         n = number(raw)
         if n is not None and condition(n):
@@ -84,6 +86,12 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if s is not None and d is not None:
         if d>=s:
             flag(1,"혈압 조합 오류: 이완기 혈압(아래 숫자)이 수축기 혈압(위 숫자) 이상입니다. 즉시 재측정; 혈압 판정 제외")
+            # Preserve potential hypotension even when the pair cannot be trusted.
+            cutoff = (60 if age is None or age < 28/365.25 else 70 if age < 1 else 70+2*int(age) if age < 11 else 90)
+            if s < cutoff:
+                flag(3, "혈압 조합 오류와 잠재적 중증 저혈압: 즉시 재측정 및 응급 평가 지연 금지")
+            elif age is None and s < 70:
+                flag(2, "혈압 조합 오류와 잠재적 저혈압: 즉시 의료진 평가")
             vals.pop("sbp", None); vals.pop("dbp", None)
             missing.extend(["sbp", "dbp"])
             s=d=None
@@ -171,6 +179,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if symptoms.get("thunderclap"): flag(3,"갑작스러운 극심한 두통: 즉시 응급 평가")
     if c is not None and c>2: flag(1,"CRT 지연: 측정 환경 및 말초 관류 재평가")
     if c is not None and c>=3 and (tach or symptoms.get("oliguria") or (number(lactate) or 0)>=2): flag(3,"말초 관류 저하 및 저혈압 동반: 쇼크 위험" if s is not None and low is not None and s<low and (d is None or d<s) else "말초 관류 저하 조합: 혈압과 무관하게 쇼크 가능")
+    if symptoms.get("chest_pain") is True: flag(2,"흉통: 즉시 의료진 연락 및 응급 평가")
+    if symptoms.get("dyspnea") is True: flag(2,"호흡곤란: 즉시 의료진 연락 및 응급 평가")
     if symptoms.get("dyspnea") and o is not None and o<94: flag(3,"호흡곤란과 저산소혈증 동반")
     if age is not None and age>=1:
         if age<13:

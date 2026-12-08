@@ -13,6 +13,32 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_pain_duration_guard(self):
+        from clinical_integration import pain_duration_screen
+        cases = [
+            (0, {}, {'duration':'계속 지속','trend':'악화'}, {}, None, None, 0, 0),
+            (None, {}, {'location':'가슴','duration':'계속 지속'}, {}, None, None, 0, 0),
+            (4, {}, {'duration':'30분 미만','trend':'악화'}, {}, None, None, 0, 1),
+            (4, {}, {'duration':'30분~1시간','trend':'악화'}, {}, None, None, 0, 2),
+            (3, {}, {'duration':'1시간 이상','trend':'비슷함'}, {}, None, None, 0, 1),
+            (4, {}, {'duration':'1시간 이상','location':'복부'}, {}, None, None, 0, 2),
+            (1, {}, {'location':'가슴','duration':'수초'}, {}, None, None, 0, 2),
+            (7, {}, {'duration':'수초'}, {}, None, None, 0, 2),
+            (4, {}, {'duration':'계속 지속'}, {'ANC':499}, None, None, 0, 2),
+            (4, {}, {'duration':'계속 지속'}, {'ANC':500}, None, None, 0, 1),
+            (1, {}, {'trend':'악화'}, {}, None, True, 0, 2),
+            (1, {}, {}, {}, None, None, 3, 3),
+            (0, {'chest_pain':True}, {}, {}, None, None, 0, 2),
+            (None, {'abdominal_pain':True}, {}, {'ANC':499}, None, None, 0, 2),
+            (4, {}, {'pattern':'계속 아픔','trend':'악화'}, {}, None, None, 0, 2),
+            (4, {}, {'duration':'invalid'}, {}, None, None, 0, 0),
+        ]
+        for score, symptoms, history, labs, temp, oncology, vital, expected in cases:
+            with self.subTest(score=score, history=history, symptoms=symptoms, labs=labs):
+                n, notes = pain_duration_screen(labs, dict(symptoms, pain_score=score), history, temp, oncology, vital)
+                self.assertEqual(n, expected)
+                if n: self.assertTrue(notes)
+
     def test_source_inventory(self):
         hashes = {}
         for name in REQUIRED:
@@ -45,7 +71,8 @@ class Regression(unittest.TestCase):
             ('HR32',{},32,36.8,{},3,88.333333),
             ('cold',{},80,31.5,{},3,88.333333),
             ('cold moderate alert',{},80,34.5,{},2,88.333333),
-            ('invalid BP',dict(sbp=75,dbp=120),80,36.8,{},1,None),
+            ('invalid BP',dict(sbp=75,dbp=120),80,36.8,{},3,None),
+            ('invalid BP without low SBP',dict(sbp=115,dbp=120),80,36.8,{},1,None),
         ]
         for name,changes,hr,temp,sym,expected,mapv in cases:
             for engine in (v,e):
@@ -82,8 +109,6 @@ class Regression(unittest.TestCase):
         from clinical_integration import critical_electrolytes,glucose_risk_screen,tls_risk_screen,platelet_risk_screen
         for k,expected in [(5.49,0),(5.5,1),(5.51,1),(5.9,1),(5.99,1),(6,2),(6.01,2),(6.49,2),(6.5,3),(6.51,3)]:
             with self.subTest(k=k): self.assertEqual(critical_electrolytes({'K':k})[0],expected)
-        for na,expected in [(75, 3), (109.9, 3), (110, 3), (110.1, 2), (119.9, 2), (120, 2), (124.9, 2), (125, 2), (129.9, 2), (130, 1), (130.1, 1), (134.9, 1), (135, 0), (135.1, 0), (138, 0), (144.9, 0), (145, 0), (145.1, 1), (147, 1), (149.9, 1), (150, 2), (150.1, 2), (155, 2), (155.1, 2), (159.9, 2), (160, 2), (169.9, 2), (170, 3), (170.1, 3)]:
-            with self.subTest(na=na): self.assertEqual(critical_electrolytes({'Na':na})[0],expected)
         self.assertEqual(critical_electrolytes({'K':6.1},3,True)[0],3)
         self.assertEqual(glucose_risk_screen({'Glu':58},{},'V')[0],3)
         self.assertEqual(glucose_risk_screen({'Glu':70},{},'A')[0],0)

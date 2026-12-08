@@ -449,6 +449,57 @@ def plain_reasons(reasons):
     return result
 
 
+def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vital_severity=0):
+    """Provisional conservative triage policy; not a validated duration cutoff.
+    Duration describes one episode, not elapsed time since onset.
+    Historical details alone must not reactivate resolved pain.
+    """
+    from emergency_engine import number
+    s, h = symptoms or {}, history or {}
+    score = number(s.get('pain_score'))
+    if score is None or score > 10 or score != int(score):
+        score = None
+    active = (score is not None and score > 0) or any(s.get(k) is True for k in (
+        'chest_pain', 'abdominal_pain', 'right_lower_abdominal_pain', 'severe_abdominal_pain', 'thunderclap'))
+    if not active:
+        return 0, []
+    level, notes = 0, []
+    def add(n, message):
+        nonlocal level
+        level = max(level, n)
+        notes.append('통증 안전 경보: ' + message)
+    # Do not infer current location from historical details when score is absent/zero.
+    location = h.get('location') if score is not None and score > 0 else None
+    chest = location == '가슴' or s.get('chest_pain') is True
+    abdomen = location == '복부' or any(s.get(k) is True for k in ('abdominal_pain', 'right_lower_abdominal_pain', 'severe_abdominal_pain'))
+    duration, pattern, trend = (h.get(k) for k in ('duration', 'pattern', 'trend'))
+    prolonged = duration in ('1시간 이상', '계속 지속') or pattern == '계속 아픔'
+    half_hour = duration == '30분~1시간' or prolonged
+    worsening = trend == '악화'
+    moderate = score is not None and score >= 4
+    anc, t = number((labs or {}).get('ANC')), number(temp)
+    high_risk = oncology is True or (anc is not None and anc < 500)
+    if score == 0:
+        add(1, '현재 통증 0점과 선택한 증상이 상충합니다. 현재 증상을 재확인하세요.')
+    if chest or s.get('thunderclap') is True or (location == '머리' and h.get('start') == '갑자기' and score is not None and score >= 7):
+        add(2, '흉통 또는 갑작스러운 극심한 두통: 지속시간과 관계없이 즉시 응급 평가')
+    if score is not None and score >= 7:
+        add(2, '심한 통증: 지속시간과 관계없이 즉시 응급 평가')
+    if prolonged or worsening:
+        add(1, '지속 또는 악화되는 통증: 오늘 중 치료팀 상담·재평가')
+    if moderate and half_hour and worsening:
+        add(2, '중등도 이상 통증이 30분 이상 또는 지속되며 악화: 즉시 응급 평가')
+    if abdomen and (high_risk or (t is not None and t >= 38) or (moderate and prolonged)):
+        add(2, '복통과 면역저하·발열 또는 지속되는 중등도 이상 통증: 즉시 응급 평가')
+    if high_risk and (worsening or (moderate and prolonged)):
+        add(2, '항암치료 또는 중증 호중구감소 중 악화/지속되는 통증: 즉시 치료팀 연락 및 응급 평가')
+    if vital_severity >= 2:
+        add(vital_severity, '현재 통증과 고위험 활력징후 동반: 즉시 응급 평가')
+    if duration not in ('수초', '수분', '30분 미만', '30분~1시간', '1시간 이상', '계속 지속'):
+        notes.append('통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음')
+    return level, notes
+
+
 def safety_contract(labs, temp, hr, symptoms, st, wkey):
     """Independent symptom floor and missing-data audit; no persistent severity lock."""
     from emergency_engine import number, assess
@@ -476,6 +527,10 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     result = vital_screen(v, confirmed_age(state, wkey), hr, temp, symptoms)
     n = max(n, result.get('severity', 0))
     notes.extend(result.get('notes', []))
+    history = {k: state.get(wkey('pain_history_'+k)) for k in ('onset','duration','start','location','pattern','trend')}
+    pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
+    n = max(n, pain_floor)
+    notes.extend(pain_notes)
     missing = [label for label, value in [('체온', temp), ('심박수', hr), ('혈압(수축기)', v.get('sbp')), ('혈압(이완기)', v.get('dbp')), ('SpO₂', v.get('spo2')), ('호흡수', v.get('rr'))] if number(value) is None]
     if missing: notes.append('활력징후 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
     if score is None or score > 10 or score != int(score):
