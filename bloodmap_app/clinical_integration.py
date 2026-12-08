@@ -275,6 +275,11 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if flags: raise_to(2, ['Hard Stop: '+f for f in flags])
     def special():
         from special_tests import critical_inputs
+        # Support both legacy and state-aware special-test APIs.
+        from inspect import signature, Parameter
+        params = signature(critical_inputs).parameters
+        if 'state' in params or any(p.kind == Parameter.VAR_KEYWORD for p in params.values()):
+            return critical_inputs(raw=True, state=st.session_state)
         return critical_inputs(raw=True)
     critical = run('특수검사 입력', special, {})
     def coag():
