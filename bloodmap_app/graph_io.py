@@ -96,3 +96,23 @@ def load(uid, base_dir=BASE_DIR):
         data = None
     csv_ok = csv_path if os.path.exists(csv_path) else None
     return data, csv_ok
+
+
+def save_encrypted(uid, df, base_dir=BASE_DIR):
+    """Session-scoped encrypted CSV; never fall back to plaintext."""
+    from secure_storage import seal
+    path = os.path.join(base_dir, _safe_uid(uid) + ".labs.csv.enc")
+    payload = df.to_csv(index=False).encode("utf-8-sig")
+    encrypted = seal(payload, uid)
+    os.makedirs(base_dir, mode=0o700, exist_ok=True)
+    _atomic_write(path, lambda tmp: __import__("pathlib").Path(tmp).write_bytes(encrypted))
+    return path
+
+
+def load_encrypted(uid, base_dir=BASE_DIR):
+    from secure_storage import unseal
+    from pathlib import Path
+    path = Path(base_dir) / (_safe_uid(uid) + ".labs.csv.enc")
+    if not path.exists():
+        return None
+    return unseal(path.read_bytes(), uid)

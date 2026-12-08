@@ -611,14 +611,14 @@ with st.sidebar:
     else:
         need_auth = True
     if _is_valid_pin(pin):
-        if st.button("PIN 인증", key="btn_pin_auth") or (not need_auth and st.session_state.get("_pin_ok", False)):
+        if st.button("PIN 인증", key="btn_pin_auth"):
             st.session_state["_pin_last_auth_ts"] = now_kst()
             st.session_state["_pin_ok"] = True
             need_auth = False
     if need_auth:
-        st.warning("PIN 재인증 필요(기능 사용은 가능). 숫자 4~8자리 입력 후 [PIN 인증]을 눌러 주세요.")
+        st.warning("세션 PIN 확인 필요(기능 사용 가능). 환자 소유권 인증은 아닙니다.")
     else:
-        st.caption(f"PIN 인증됨 · 유효 시간 남음 ≈ {int(pin_timeout_min)}분")
+        st.caption("세션 PIN 형식 확인됨 · 환자 소유권 인증 아님")
     st.subheader("연령/모드")
     _old_age = st.session_state.get(wkey("age_years"))
     _old_confirm = confirmed_age(st.session_state, wkey) is not None
@@ -3425,7 +3425,7 @@ def render_graph_panel():
     # PIN 형식 확인은 소유권 인증이 아니므로 서버 전체 CSV 열람 금지.
     # 세션별 무작위 저장 ID로 신규 파일만 접근; 기존 파일은 수동 이관.
     import secrets
-    from graph_io import save, load
+    from graph_io import save_encrypted, load_encrypted
     profile = st.session_state.get("key", "guest#PIN")
     ids = st.session_state.setdefault("_graph_storage_ids", {})
     if profile not in ids:
@@ -3437,7 +3437,10 @@ def render_graph_panel():
         if not rows:
             st.info("저장할 기록이 없습니다.")
         else:
-            _, saved = save(storage_id, df=pd.DataFrame(rows), base_dir=base_dir)
+            try:
+                saved = save_encrypted(storage_id, pd.DataFrame(rows), base_dir=base_dir)
+            except Exception:
+                saved = None
             if saved:
                 st.success("현재 세션 기록을 외부 저장했습니다.")
             else:
@@ -3445,16 +3448,23 @@ def render_graph_panel():
     mode = st.radio("데이터 소스", ["세션 기록", "CSV 파일"], horizontal=True, key=wkey("g2_mode"))
     df = None
     if mode == "CSV 파일":
-        _, path = load(storage_id, base_dir=base_dir)
         uploaded = st.file_uploader("본인 기록 CSV 직접 불러오기", type=["csv"], key=wkey("g2_upload"))
         try:
             if uploaded is not None:
-                df = pd.read_csv(uploaded)
-            elif path:
-                df = pd.read_csv(path)
+                if uploaded.size > 5 * 1024 * 1024:
+                    raise ValueError("CSV size limit")
+                df = pd.read_csv(uploaded, nrows=10001)
+                if len(df) > 10000 or len(df.columns) > 256:
+                    raise ValueError("CSV dimensions")
             else:
-                st.info("현재 세션 저장 파일이 없습니다. 기존 CSV는 직접 불러오세요.")
+                import io
+                payload = load_encrypted(storage_id, base_dir=base_dir)
+                if payload is not None:
+                    df = pd.read_csv(io.BytesIO(payload))
+                else:
+                    st.info("현재 세션 저장 파일이 없습니다. 기존 CSV는 직접 불러오세요.")
         except Exception:
+            df = None
             st.error("CSV를 읽을 수 없습니다.")
 
     # 세션 기록 → DataFrame
