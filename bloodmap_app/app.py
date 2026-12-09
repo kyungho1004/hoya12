@@ -2503,7 +2503,13 @@ with t_peds:
     from renal_guard import positive
     from antipyretic_guard import render_review, render_interval_clock
     render_interval_clock(st,wkey)
-    wt = positive(renal_profile(st,wkey).get("weight"))
+    from anthropometric_guard import screen as anthropometric_screen
+    _checked_body, _body_notes = anthropometric_screen(renal_profile(st,wkey), confirmed_age(st.session_state,wkey))
+    wt = _checked_body["weight"]
+    for _body_note in _body_notes:
+        st.warning(_body_note)
+    if _body_notes:
+        wt = None  # no weight-based prescription review while body data are disputed
     st.caption(f"공통 프로필 실측 체중: {wt:g} kg" if wt else "실측 체중 미입력 — 사이드바에서 입력")
     if wt and confirmed_age(st.session_state, wkey) is not None and confirmed_age(st.session_state, wkey)<18:
         render_review(st,wkey,wt)

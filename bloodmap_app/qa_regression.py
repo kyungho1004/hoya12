@@ -10,9 +10,46 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 ROOT = Path(__file__).resolve().parent
-REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
+REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_anthropometric_integrity(self):
+        from renal_guard import evaluate
+        from anthropometric_guard import screen
+        cases = [(2,87,12,True), (2,87.7,24,False), (2,86.5,20,False),
+                 (2,170,12,False), (12,70,38,False), (40,1.75,70,False),
+                 (40,175,0,False), (40,175,70000,False), (12,150,38,True),
+                 (40,175,70,True), (None,175,70,False)]
+        for age,h,w,ok in cases:
+            with self.subTest(age=age,h=h,w=w):
+                p=dict(age_confirm=age is not None,height=h,weight=w,sex='male',stable=True)
+                valid,notes=screen(p,age)
+                r=evaluate(p,age,.6)
+                self.assertEqual(not notes,ok)
+                self.assertEqual(r['BSA_m2'] is not None,ok)
+                self.assertEqual(r['BMI'] is not None,ok)
+                if valid['height'] is None and age is not None and age<18:
+                    self.assertIsNone(r['eGFR'])
+        p=dict(age_confirm=True,height=87.7,weight=24,baseline_cr=.2,cr_hours=24,
+               urine=0,urine_hours=24,same_interval=True,stable=True)
+        r=evaluate(p,2,.8)
+        self.assertEqual(r['AKI_cr_stage'],3)
+        self.assertIsNone(r['AKI_urine_stage'])
+        self.assertIsNone(r['urine_ml_kg_h'])
+
+    def test_integrity_independent_emergency(self):
+        from clinical_integration import assess_patient,severity_of
+        from types import SimpleNamespace
+        state={'age_years':2,'p1_height':'87.7','p1_weight':'24'}
+        labs={'K':6.5,'Ca':8.8,'iCa':4.5,'Na':136,'Hb':10,'ANC':2100,'PLT':150,'Glu':80}
+        level,reasons,_=assess_patient(labs,36.8,100,{},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+        self.assertEqual(severity_of(level),3)
+        self.assertTrue(any('Ca/iCa 조합' in x for x in reasons))
+        self.assertTrue(any('신체정보 입력 확인 필요' in x for x in reasons))
+        labs['K']=4.5
+        level,reasons,_=assess_patient(labs,36.8,100,{},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+        self.assertGreaterEqual(severity_of(level),2)
+
     def test_infant_perfusion_and_hr(self):
         from bloodmap_vital_p0 import vital_screen
         from clinical_integration import assess_patient

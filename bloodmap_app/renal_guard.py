@@ -66,18 +66,12 @@ def evaluate(p, age, cr):
     stage=0; assessed=False; flags=[]; notes=[]
     cr_stage=None; urine_stage=None; ratio=None
     bw=positive(p.get("baseline_weight"))
-    # Broad input sanity limits, not physiological reference ranges.
-    for key, value, low, high, label in (("weight",w,0.2,500,"체중"),("height",h,20,270,"신장"),("baseline_weight",bw,0.2,500,"기저 체중")):
-        raw=p.get(key)
-        if raw is not None and str(raw).strip() and (value is None or not low <= value <= high):
-            notes.append(label+" 입력 확인 필요: 단위/실측값 재확인; 관련 계산 제외")
-            if key=="weight": w=None
-            elif key=="height": h=None
-            else: bw=None
-    if w and h and not 5 <= w/(h/100)**2 <= 100:
-        notes.append("체중/신장 조합 재확인 필요: BMI 입력 검증 범위 밖; 관련 계산 제외")
-        h=None
-        notes.append("신장 관련 계산 보류; 독립적으로 입력된 체중은 유지하며 실측값 재확인 필요")
+    from anthropometric_guard import screen
+    checked, integrity_notes = screen(p, age)
+    w,h,bw = (checked[k] for k in ('weight','height','baseline_weight'))
+    notes.extend(integrity_notes)
+    if w and bw and w != bw:
+        notes.append("체중 변화 측정 시간축 미확인: 체액 과부하 판정 불가")
     if age is not None and age>=1 and p.get("same_interval"):
         if c and b and dt and dt<=168:
             assessed=True; ratio=c/b
@@ -120,7 +114,7 @@ def render_profile(st,wkey,age_valid=True):
         st.text_input(label,key=wkey("p1_"+k),placeholder="미입력")
     st.selectbox("eGFR 공식 성별 변수",["미확인","female","male"],key=wkey("p1_sex"))
     st.caption("나이는 유효한 입력값을 자동으로 평가에 반영합니다." if age_valid else "나이 미입력/오류: 연령별 평가는 제한됩니다.")
-    st.caption("BSA/BMI 참고용; 소아 BMI 백분위 미평가. 항암 용량 자동 계산 없음.")
+    st.caption("BSA/BMI 참고용; 극단값 입력 선별은 임시 안전 범위이며 성장 백분위가 아닙니다. 이상값은 관련 계산을 보류합니다. 항암 용량 자동 계산 없음.")
 
 def render_renal(st,wkey,age,cr):
     with st.expander("신기능 정밀 평가 (eGFR / AKI, 선택)",expanded=False):
