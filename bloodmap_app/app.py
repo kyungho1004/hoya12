@@ -548,6 +548,51 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     return level, reasons, contrib
 
 
+# PATCH: one Secrets-backed administrator session; clinical alarms remain public.
+def _bloodmap_admin_authenticated():
+    import hmac as _auth_hmac
+    try:
+        secret = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        secret = ""
+    if not isinstance(secret, str) or not secret.strip():
+        st.session_state.pop("_bloodmap_admin_authenticated", None)
+        return False
+    # Do not retain the password in session state after successful verification.
+    import hashlib as _auth_hashlib
+    fingerprint = _auth_hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    return st.session_state.get("_bloodmap_admin_authenticated") is True and st.session_state.get("_bloodmap_admin_secret_fingerprint") == fingerprint
+
+
+def _bloodmap_admin_login():
+    import hmac as _auth_hmac
+    try:
+        secret = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        secret = ""
+    if not isinstance(secret, str) or not secret.strip():
+        st.warning("관리자 인증 설정이 없습니다. 서버 Secrets의 ADMIN_PASS를 확인하세요.")
+        return False
+    if _bloodmap_admin_authenticated():
+        if st.button("관리자 로그아웃", key="_bloodmap_admin_logout"):
+            st.session_state.pop("_bloodmap_admin_authenticated", None)
+            st.session_state.pop("_bloodmap_admin_secret_fingerprint", None)
+            st.rerun()
+        return True
+    with st.form("_bloodmap_admin_login_form", clear_on_submit=True):
+        typed = st.text_input("관리자 비밀번호", type="password")
+        submitted = st.form_submit_button("관리자 로그인")
+    if submitted:
+        if typed and _auth_hmac.compare_digest(typed.encode("utf-8"), secret.encode("utf-8")):
+            import hashlib as _auth_hashlib
+            st.session_state["_bloodmap_admin_authenticated"] = True
+            st.session_state["_bloodmap_admin_secret_fingerprint"] = _auth_hashlib.sha256(secret.encode("utf-8")).hexdigest()
+            st.rerun()
+        else:
+            st.error("관리자 인증에 실패했습니다.")
+    return False
+
+
 def render_safety_lock_release(route):
     from clinical_integration import release_persistent_safety_lock
     record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
@@ -556,13 +601,25 @@ def render_safety_lock_release(route):
     st.error(f"🔒 Safety Lock — LEVEL {record['severity']} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
     with st.expander("Safety Lock 재평가 및 해제"):
+        if not _bloodmap_admin_authenticated():
+            st.warning("관리자 로그인이 필요합니다. 아래 관리자 인증 메뉴에서 로그인하세요.")
+            return
         if not record.get("ready"):
             st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
         with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
             confirmed = st.checkbox("의료진이 기존 응급 원인과 재측정 결과를 확인했으며 경보 해제를 안내했습니다.")
             reason = st.text_input("재평가/입력 정정 및 해제 근거", max_chars=500)
+            release_password = st.text_input("잠금 해제 재인증 (관리자 비밀번호)", type="password")
             submitted = st.form_submit_button("재평가 후 잠금 해제", disabled=not record.get("ready", False))
         if submitted:
+            import hmac as _release_hmac
+            try:
+                _release_secret = st.secrets.get("ADMIN_PASS", "")
+            except Exception:
+                _release_secret = ""
+            if not (_bloodmap_admin_authenticated() and isinstance(_release_secret, str) and _release_secret and release_password and _release_hmac.compare_digest(release_password.encode("utf-8"), _release_secret.encode("utf-8"))):
+                st.error("관리자 재인증에 실패했습니다.")
+                return
             if release_persistent_safety_lock(st.session_state, wkey, confirmed=confirmed, reason=reason):
                 st.rerun()
             else:
@@ -995,8 +1052,8 @@ with t_home:
         _expert_secret = st.secrets.get("EMERGENCY_EXPERT_PASS", "")
     except Exception:
         _expert_secret = ""
-    show_prof = False
-    if isinstance(_expert_secret, str) and _expert_secret:
+    show_prof = _bloodmap_admin_authenticated()
+    if not show_prof and isinstance(_expert_secret, str) and _expert_secret:
         with st.expander("전문가 전용 설정"):
             _expert_input = st.text_input("전문가 비밀번호", type="password", key=wkey("emergency_expert_password"))
             import hmac as _expert_hmac
@@ -3759,7 +3816,7 @@ def render_feedback_box(default_category: str = "일반 의견", page_hint: str 
             st.success("고맙습니다! 피드백이 저장되었습니다. (KST 기준)")
 
 def render_feedback_admin() -> None:
-    pwd = st.text_input("관리자 비밀번호", type="password", key="fb_admin_pwd")
+    pwd = st.text_input("관리자 비밀번호 (기존 방식)", type="password", key="fb_admin_pwd") if not _bloodmap_admin_authenticated() else ""
     import hmac
     try:
         admin_pw = st.secrets.get("ADMIN_PASS", "")
@@ -3767,7 +3824,7 @@ def render_feedback_admin() -> None:
         admin_pw = ""
     if not isinstance(admin_pw, str) or not admin_pw.strip():
         admin_pw = ""
-    if admin_pw and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8")):
+    if _bloodmap_admin_authenticated() or (admin_pw and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8"))):
         if os.path.exists(_FEEDBACK_CSV):
             try:
                 df = pd.read_csv(_FEEDBACK_CSV)
@@ -3782,6 +3839,8 @@ def render_feedback_admin() -> None:
 
 def attach_feedback_sidebar(page_hint: str = "Sidebar") -> None:
     with st.sidebar:
+        with st.expander("🔐 관리자 인증"):
+            _bloodmap_admin_login()
         st.markdown("### 💬 의견 보내기")
         set_current_tab_hint(page_hint or "Sidebar")
         render_feedback_box(default_category="일반 의견", page_hint=page_hint or "Sidebar")
