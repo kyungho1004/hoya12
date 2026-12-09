@@ -1,6 +1,8 @@
 """BloodMap special-test compatibility reconstruction; screening, not diagnosis."""
 from emergency_engine import number, coagulation_screen, validate_coag_inputs
 
+SPECIAL_POLICY_VERSION = "P0-INTEGRATION-20261210-R2"
+
 COAG = [('inr','INR'),('aptt','aPTT (초)'),('fib','Fibrinogen (mg/dL)'),('dd','D-dimer (mg/L)'),('pt','PT (초)'),('control','PT 대조 (초)'),('uln','D-dimer 검사실 상한 (mg/L)'),('lactate','Lactate (mmol/L)')]
 GROUPS = {'inflammation':('염증·감염',[('pct','Procalcitonin (ng/mL)'),('crp','CRP (mg/L)'),('esr','ESR (mm/h)'),('ferritin','Ferritin (ng/mL)')]),'cardiac':('심장',[('troponin','Troponin (검사실 단위 확인)'),('bnp','BNP (pg/mL)'),('ntprobnp','NT-proBNP (pg/mL)')]),'hemolysis':('용혈·조직손상',[('ldh','LDH (U/L)'),('haptoglobin','Haptoglobin (mg/dL)')]),'urine':('소변검사',[('urine_protein','요단백 (검사 결과)'),('urine_blood','요잠혈 (검사 결과)'),('urine_wbc','요백혈구 (검사 결과)')])}
 NOTES = {'pct':'감염 선별 보조; 단독으로 감염 배제 불가','crp':'염증 지표; 추세와 임상 증상 확인','esr':'비특이적 염증 지표','ferritin':'염증 및 철대사 지표; 단독 HLH 진단 불가','troponin':'검사법별 99백분위 및 연속 측정 확인; 흉통 시 즉시 평가','bnp':'연령·신기능 및 검사실 참고치 확인','ntprobnp':'연령·신기능 및 검사실 참고치 확인','ldh':'조직 손상·용혈 등 비특이적 지표','haptoglobin':'용혈 평가 보조; 간기능과 염증 고려','urine_protein':'지속 양성 시 정량검사 및 신기능 평가 고려','urine_blood':'현미경 검사와 증상 확인; 잠혈만으로 혈뇨 확정 불가','urine_wbc':'증상 및 배양 결과와 함께 평가'}
@@ -88,6 +90,8 @@ def risk_screen(state, labs):
     if n('ldh') is not None and n('ldh')<100: flag(1,'특수 LDH 감소 가능: 단위·검사실 기준 확인')
     if n('haptoglobin') is not None and n('haptoglobin')<30: flag(1,'Haptoglobin 감소 가능: 용혈·간기능·염증 및 망상적혈구 확인')
     if n('troponin') is not None: flag(1,'Troponin 단위·검사법·99백분위 미확인: 정량 위험 판정 보류')
+    _, errors = validate_coag_inputs({k: raw[k][1] for k in ('inr','pt','control','uln') if k in raw} | {'reference_confirm': state.get(_key(state,'reference_confirm'))})
+    for error in errors: flag(1,error)
     i,f,lc=n('inr'),n('fib'),n('lactate')
     severe_coag=(i is not None and i>=5) or (f is not None and f<100)
     if severe_coag: flag(2,'중증 응고 이상 가능: INR/Fibrinogen 원본·출혈 확인 및 즉시 응급 평가; DIC 확진 아님')
@@ -122,7 +126,7 @@ def interpret(state, labs=None):
                 lines.append(f'입력 오류: {label} — 숫자 확인'); continue
             lines.append(f'{label}: {value} — '+(value_note(k,number(value))+'; ' if k in BANDS and number(value) is not None else '')+NOTES[k])
     lines.extend(risk_screen(state, labs or {})[1])
-    return lines
+    return list(dict.fromkeys(lines))
 
 def special_tests_ui(st=None, ctx=None):
     if st is None:

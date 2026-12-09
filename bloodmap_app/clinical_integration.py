@@ -338,8 +338,10 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
             return critical_inputs(raw=True, state=st.session_state)
         return critical_inputs(raw=True)
     critical = run('특수검사 입력', special, {})
-    from special_tests import risk_screen
-    raise_to(*run('특수검사 통합', lambda: risk_screen(st.session_state, labs), (0, [])))
+    def special_risk():
+        from special_tests import risk_screen
+        return risk_screen(st.session_state, labs)
+    raise_to(*run('특수검사 통합', special_risk, (0, [])))
     def coag():
         from emergency_engine import coagulation_screen
         return coagulation_screen(labs, critical)
@@ -561,6 +563,8 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     return n, notes, symptoms
 
 
+CLINICAL_POLICY_VERSION = "P0-INTEGRATION-20261210-R2"
+
 def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weights, _trace=None):
     from emergency_engine import sanitize_labs, number as _try_float
     labs, input_errors = sanitize_labs(labs)
@@ -658,7 +662,10 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     reasons.extend(safety_notes)
     level = LABELS[max(floor, severity_of(level))]
     level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
-    if _trace is not None: _trace['independent safety floor'] = floor
+    if _trace is not None:
+        _trace['independent safety floor'] = floor
+        _trace['clinical policy'] = CLINICAL_POLICY_VERSION
+        _trace['final independent level'] = severity_of(level)
     return level, reasons, contrib
 
 
