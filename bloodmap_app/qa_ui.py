@@ -85,8 +85,11 @@ class UIRegression(unittest.TestCase):
         self.assertIn('119', report)
         self.text('vital_spo2', 98)
         self.run_app()
-        self.independent_level(0)
-        self.assert_limited_report()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.select('sym_pain_score', 0)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.assertTrue(any('Safety Lock' in str(e.value) for e in self.at.error))
 
     def test_recent_fever_fn(self):
         self.adult()
@@ -143,7 +146,7 @@ class UIRegression(unittest.TestCase):
         self.adult()
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
         self.assertIn('- 통증 정도: 미입력', self.report())
-        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 0)):
+        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
             self.select('sym_pain_score', score)
             self.run_app()
             report = self.report()
@@ -180,7 +183,7 @@ class UIRegression(unittest.TestCase):
         self.select('sym_pain_score_vitals', None)
         self.run_app()
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
-        self.assert_limited_report()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 2')
 
     def test_pain_history_report_and_isolation(self):
         self.switch_profile('QA_HISTORY_A#7331')

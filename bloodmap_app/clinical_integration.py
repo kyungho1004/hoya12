@@ -636,3 +636,56 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
     if _trace is not None: _trace['independent safety floor'] = floor
     return level, reasons, contrib
+
+
+# P0 persistent safety lock: profile-scoped session state, never a diagnosis.
+def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms):
+    from datetime import datetime, timezone
+    from emergency_engine import sanitize_labs, number
+    from bloodmap_vital_p0 import vital_inputs, vital_screen
+    from renal_guard import confirmed_age
+    from types import SimpleNamespace
+    key = wkey("persistent_safety_lock_v1")
+    record = dict(state.get(key) or {})
+    current = severity_of(level)
+    clean, errors = sanitize_labs(labs)
+    prior = int(record.get("severity", 0))
+    if current >= 2:
+        record["severity"] = max(prior, current)
+        record["required_labs"] = sorted(set(record.get("required_labs", [])) | {k for k,v in clean.items() if v is not None})
+        if current >= prior:
+            record["reasons"] = list(dict.fromkeys(record.get("reasons", []) + list(reasons)))[:100]
+        if not prior:
+            record["started"] = datetime.now(timezone.utc).isoformat()
+    if record.get("severity", 0) < 2:
+        return level, reasons
+    v = vital_screen(vital_inputs(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey), hr, temp, symptoms)
+    score = number((symptoms or {}).get("pain_score"))
+    record["current"] = current
+    record["ready"] = bool(current < 2 and v["severity"] == 0 and not v["missing"]
+        and score is not None and score <= 10 and score == int(score)
+        and not errors and not state.get(wkey("lab_input_errors"))
+        and all(clean.get(k) is not None for k in record.get("required_labs", [])))
+    state[key] = record
+    locked = record["severity"]
+    notes = list(reasons) + [f"Safety Lock: 이전 LEVEL {locked} 응급 경보 유지 — 현재 입력만으로 해제 불가."]
+    if current < locked:
+        notes.append("이전 응급 원인(현재 소견 아님): " + " / ".join(record.get("reasons", [])))
+    notes.append("이전 응급 경보에 대한 의료진 평가를 지연하지 마세요." if locked == 2 else "생명 위협 가능: 병원 밖에서는 즉시 119 신고. 의료기관에서는 즉시 응급/소생 평가.")
+    return LABELS[max(current, locked)], list(dict.fromkeys(notes))
+
+
+def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
+    from datetime import datetime, timezone
+    key = wkey("persistent_safety_lock_v1")
+    record = state.get(key) or {}
+    if not (confirmed and isinstance(reason, str) and reason.strip() and record.get("severity", 0) >= 2
+            and record.get("ready") is True and record.get("current", 3) < 2):
+        return False
+    audit_key = wkey("persistent_safety_lock_audit_v1")
+    audit = list(state.get(audit_key, []))
+    audit.append({"released": datetime.now(timezone.utc).isoformat(), "started": record.get("started"),
+                  "severity": record["severity"], "reason": reason.strip()[:500]})
+    state[audit_key] = audit[-100:]
+    state.pop(key, None)
+    return True
