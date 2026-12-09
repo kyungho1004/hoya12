@@ -3024,11 +3024,12 @@ def _build_hospital_summary(triage):
     if _critical_unavailable:
         critical = {}
         risk_line += " · 특수검사 연동 오류: 응고/젖산 등 평가 누락 가능, 의료진 확인 필요"
-    parts = []
-    for k, label in (("inr","INR"),("aptt","aPTT(sec)"),("fib","Fibrinogen(mg/dL)"),("dd","D-dimer(µg/mL)"),("pct","PCT(ng/mL)"),("lactate","Lactate(mmol/L)"),("pt","PT(sec)"),("control","PT control(sec)"),("uln","D-dimer ULN")):
-        v = number(critical.get(k))
-        if v is not None: parts.append(f"{label}:{v:g}")
-    if number(critical.get("dd")) is not None: parts.append("D-dimer 단위:" + str(critical.get("unit") or "미확인"))
+    try:
+        parts = _sp.report_parts(st.session_state)
+    except Exception:
+        parts = []
+        _critical_unavailable = True
+        risk_line += " · 특수검사 전체 전달 실패: 원본 보고서 확인 필요"
     _, score = coagulation_screen(labs, critical)
     if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
     special_line = "연동 오류 — 미평가 (특수검사 모듈 확인 필요)" if _critical_unavailable else (", ".join(parts) or "—")
