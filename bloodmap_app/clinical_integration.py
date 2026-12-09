@@ -686,7 +686,7 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     state[key] = record
     locked = record["severity"]
     lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
-    notes = list(reasons) + [f"Safety Lock: LEVEL {locked} 응급 경보 {lock_status} — 현재 입력만으로 해제 불가."]
+    notes = list(reasons) + [f"현재 독립 평가: LEVEL {current} (기존 잠금 적용 전)", f"Safety Lock: LEVEL {locked} 응급 경보 {lock_status} — 현재 입력만으로 해제 불가."]
     if current < locked:
         notes.append("이전 평가 기록(현재 소견과 다를 수 있음): " + " / ".join(record.get("reasons", [])))
     notes.append("응급 경보에 대한 의료진 평가를 지연하지 마세요." if locked == 2 else "생명 위협 가능: 병원 밖에서는 즉시 119 신고. 의료기관에서는 즉시 응급/소생 평가.")

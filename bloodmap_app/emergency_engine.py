@@ -26,12 +26,8 @@ def number(value):
 
 
 def sanitize_labs(labs):
-    clean, errors = {}, []
-    for k, raw in (labs or {}).items():
-        clean[k] = number(raw)
-        if raw is not None and str(raw).strip() and clean[k] is None:
-            errors.append(f"{k} 입력 오류: 음수 또는 숫자 형식 오류 — 임상 판정 제외")
-    return clean, errors
+    from data_integrity_guard import validate_labs
+    return validate_labs(labs)
 
 def assess(labs, temp, symptoms, oncology=None):
     labs, symptoms = labs or {}, symptoms or {}

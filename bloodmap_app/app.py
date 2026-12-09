@@ -640,6 +640,17 @@ def _age_label(state, key):
 
 
 # ---------- Sidebar ----------
+if _bloodmap_admin_authenticated():
+    with st.sidebar.expander("Clinical Chaos Lab — 가상 검증 전용"):
+        from chaos_clinical import run_suite
+        chaos_seed = st.number_input("재현 시드", min_value=0, max_value=2147483647, value=42, step=1, key="__chaos_seed")
+        chaos_count = st.selectbox("반복 횟수", [20, 100, 500], key="__chaos_count")
+        if st.button("자동 검증 실행", key="__chaos_run"):
+            result = run_suite(int(chaos_seed), int(chaos_count))
+            st.write({k:v for k,v in result.items() if k != "failures"})
+            if result["failures"]: st.json(result["failures"])
+            else: st.success("선언된 테스트 계약 통과 — 임상 검증 완료를 의미하지 않음")
+
 # Recovery patch: isolate optional administrator laboratory from patient UI.
 _synthetic_profile = None
 with st.sidebar:
@@ -1659,7 +1670,7 @@ LAB_REF_PEDS = {
     "BUN": (5, 18),
 }
 EXTRA_LABS = [("UA", "요산"), ("LDH", "젖산탈수소효소"), ("iCa", "이온화 칼슘"), ("Mg", "마그네슘"), ("Cl", "염소"), ("HCO3", "중탄산염")]
-LAB_UNITS = {"WBC":" ×10³/µL", "PLT":" ×10³/µL", "ANC":" /µL", "UA":" mg/dL", "LDH":" U/L", "iCa":" mmol/L", "Mg":" mg/dL", "Cl":" mmol/L", "HCO3":" mmol/L", "K":" mmol/L", "Na":" mmol/L", "Ca":" mg/dL", "P":" mg/dL", "Cr":" mg/dL", "BUN":" mg/dL", "Glu":" mg/dL", "Hb":" g/dL", "Alb":" g/dL", "T.P":" g/dL", "T.B":" mg/dL", "AST":" U/L", "ALT":" U/L"}
+LAB_UNITS = {"CRP":" mg/L","WBC":" ×10³/µL", "PLT":" ×10³/µL", "ANC":" /µL", "UA":" mg/dL", "LDH":" U/L", "iCa":" mmol/L", "Mg":" mg/dL", "Cl":" mmol/L", "HCO3":" mmol/L", "K":" mmol/L", "Na":" mmol/L", "Ca":" mg/dL", "P":" mg/dL", "Cr":" mg/dL", "BUN":" mg/dL", "Glu":" mg/dL", "Hb":" g/dL", "Alb":" g/dL", "T.P":" g/dL", "T.B":" mg/dL", "AST":" U/L", "ALT":" U/L"}
 
 def lab_ref(is_peds: bool):
     return LAB_REF_PEDS if is_peds else LAB_REF_ADULT
@@ -1746,8 +1757,10 @@ with t_labs:
             except Exception:
                 st.error("파싱 중 예외가 발생했지만 앱은 계속 동작합니다. 입력 형식을 다시 확인하세요.")
 
-    st.caption("PLT는 결과지 단위를 선택하고 원래 숫자를 입력하세요. WBC는 ×10³/µL, ANC는 /µL. CRP는 mg/dL 기준인지 검사실에서 확인하세요.")
+    st.caption("PLT는 결과지 단위를 선택하고 원래 숫자를 입력하세요. WBC는 ×10³/µL, ANC는 /µL. CRP는 검사결과 단위를 선택하세요. 판정 및 보고서는 mg/L로 환산합니다.")
     plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
+    crp_unit = st.selectbox("CRP 검사결과 단위", ["미확인", "mg/L", "mg/dL"], key=wkey("crp_input_unit_v1"))
+    from data_integrity_guard import normalize_crp, validate_labs
     cols = st.columns(4)
     values = {}
     input_errors = []
@@ -1763,14 +1776,23 @@ with t_labs:
                 st.session_state[lab_key] = "" if raw is None else str(raw)
             if abbr == "PLT":
                 unit = " (단위 선택 필요)" if plt_unit == "미확인" else " " + plt_unit
+            if abbr == "CRP": unit = " (" + crp_unit + ")"
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
             plt_error = None
             if abbr == "PLT" and str(val).strip():
                 values[abbr], plt_error = normalize_platelet(val, plt_unit)
                 if values[abbr] is not None:
                     st.caption(f"판정용 PLT: {values[abbr]:g} ×10³/µL")
+            elif abbr == "CRP":
+                values[abbr], plt_error = normalize_crp(val, crp_unit)
+                if values[abbr] is not None: st.caption(f"판정용 CRP: {values[abbr]:g} mg/L")
             else:
                 values[abbr] = _try_float(val)
+            checked, integrity_errors = validate_labs({abbr: values[abbr]})
+            values[abbr] = checked[abbr]
+            for error in integrity_errors:
+                input_errors.append(error)
+                st.warning(error)
             if str(val).strip() and values[abbr] is None:
                 if abbr == "PLT" and plt_error == "혈소판 단위 미확인":
                     msg = "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."
