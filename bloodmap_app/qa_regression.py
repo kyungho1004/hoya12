@@ -13,6 +13,23 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_special_inventory_and_isolation(self):
+        from special_tests import GROUPS, COAG, NOTES, interpret, critical_inputs
+        fields = [k for k, _ in COAG] + [k for _, fields in GROUPS.values() for k, _ in fields]
+        self.assertEqual(len(fields), len(set(fields)))
+        self.assertTrue({'pct','troponin','urine_protein','retic','acr','gas_ph','igg','lipase','ck'} <= set(fields))
+        for group, (_, entries) in GROUPS.items():
+            for k, label in entries:
+                state = {'key':'A', f'A:stx_v2_{group}_enabled':True, f'A:stx_v2_{k}':'1'}
+                self.assertTrue(any(label in line for line in interpret(state)))
+                state['key']='B'
+                self.assertEqual(interpret(state), [])
+                state['key']='A'; state[f'A:stx_v2_{group}_enabled']=False
+                self.assertEqual(interpret(state), [])
+        state={'key':'A','A:stx_v2_blood_gas_enabled':True,'A:stx_v2_base_excess':'-5'}
+        self.assertTrue(any('-5' in x and '오류' not in x for x in interpret(state)))
+        self.assertEqual(critical_inputs(state=state), {})
+
     def test_pain_duration_guard(self):
         from clinical_integration import pain_duration_screen
         cases = [
