@@ -13,6 +13,26 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_clinical_flexibility(self):
+        from drug_db import ensure_onco_drug_db, display_label
+        from onco_map import all_drug_options, build_onco_map, auto_recs_by_dx
+        from drug_toxicity import assess
+        db = {}; ensure_onco_drug_db(db)
+        onco = build_onco_map(); options = all_drug_options(db, onco)
+        self.assertTrue(set(db).issubset(options))
+        for group, diseases in onco.items():
+            for dx in diseases:
+                recs = auto_recs_by_dx(group, dx, db)
+                self.assertTrue(set(recs['chemo'] + recs['targeted']).issubset(options))
+                self.assertIn('ATRA', options)
+        for key in ('ATRA', 'atra', 'ATO', 'ato', 'Arsenic Trioxide'):
+            self.assertIn(key, options)
+            row = assess([key], db, {})[0]
+            self.assertIn('분화증후군 증상', row['monitors'])
+            if key.lower() in ('ato', 'arsenic trioxide'):
+                self.assertIn('ECG/QT', row['monitors'])
+        self.assertIn('ATRA', display_label('ATRA', db))
+
     def test_anthropometric_integrity(self):
         from renal_guard import evaluate
         from anthropometric_guard import screen

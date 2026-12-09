@@ -286,3 +286,13 @@ def build_onco_map():
         pass
     return M
 
+
+
+# P0 clinical flexibility: stable catalogue independent of selected diagnosis/mode.
+def all_drug_options(db, onco):
+    keys = set(db)
+    for diseases in onco.values():
+        for mapping in diseases.values():
+            for category in ("chemo", "targeted"):
+                keys.update(_canon(k) for k in mapping.get(category, []))
+    return sorted(keys, key=lambda k: (k.casefold(), k))
