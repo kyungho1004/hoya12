@@ -279,6 +279,10 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if anc is not None and wbc is not None and anc > wbc * 1000:
         severity = max(severity, 1)
         reasons.append('ANC/WBC 조합 재확인 필요: ANC(/µL)가 WBC(×10³/µL) 환산값을 초과합니다. 단위·채혈 시점·원본 확인; 기존 응급 경보 유지.')
+    alb, tp = number(labs.get('Alb')), number(labs.get('T.P'))
+    if alb is not None and tp is not None and alb > tp:
+        severity = max(severity, 1)
+        reasons.append('Alb/총단백 조합 오류: 알부민이 총단백을 초과합니다. 동일 검체·단위·채혈 시점 확인; 기존 응급 경보 유지.')
     missing = [k for k in ('K','Na','iCa','Hb','ANC','PLT','Glu') if labs.get(k) is None]
     if missing:
         reasons.append('핵심 검사 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
@@ -577,8 +581,11 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
         add("중증 빈혈(Hb<7)", 1, "w_hb_lt7")
     if c is not None and c >= 10:
         add("CRP ≥10", 1, "w_crp_ge10")
-    if heart and heart > 130:
-        add("빈맥(HR>130)", 1, "w_hr_gt130")
+    from renal_guard import confirmed_age
+    age = confirmed_age(st.session_state, wkey)
+    # Pediatric HR is assessed by the independent age-specific vital screen.
+    if heart and heart > 130 and (age is None or age >= 18):
+        add("빈맥(HR>130)" if age is not None else "HR>130: 연령 확인 필요", 1, "w_hr_gt130")
 
     if symptoms.get("hematuria"):
         add("혈뇨", 1, "w_hematuria")
@@ -663,15 +670,16 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     score = number((symptoms or {}).get("pain_score"))
     record["current"] = current
     record["ready"] = bool(current < 2 and v["severity"] == 0 and not v["missing"]
-        and score is not None and score <= 10 and score == int(score)
+        and score is not None and 0 <= score <= 10 and score == int(score)
         and not errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
     state[key] = record
     locked = record["severity"]
-    notes = list(reasons) + [f"Safety Lock: 이전 LEVEL {locked} 응급 경보 유지 — 현재 입력만으로 해제 불가."]
+    lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
+    notes = list(reasons) + [f"Safety Lock: LEVEL {locked} 응급 경보 {lock_status} — 현재 입력만으로 해제 불가."]
     if current < locked:
-        notes.append("이전 응급 원인(현재 소견 아님): " + " / ".join(record.get("reasons", [])))
-    notes.append("이전 응급 경보에 대한 의료진 평가를 지연하지 마세요." if locked == 2 else "생명 위협 가능: 병원 밖에서는 즉시 119 신고. 의료기관에서는 즉시 응급/소생 평가.")
+        notes.append("이전 평가 기록(현재 소견과 다를 수 있음): " + " / ".join(record.get("reasons", [])))
+    notes.append("응급 경보에 대한 의료진 평가를 지연하지 마세요." if locked == 2 else "생명 위협 가능: 병원 밖에서는 즉시 119 신고. 의료기관에서는 즉시 응급/소생 평가.")
     return LABELS[max(current, locked)], list(dict.fromkeys(notes))
 
 

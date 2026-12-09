@@ -178,6 +178,9 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if c is not None and c>=3 and tachypnea and (tach or c>=5): flag(3,"말초 관류 지연과 빈호흡 동반: 정상 혈압에서도 쇼크 가능, 즉시 응급 평가")
     if symptoms.get("thunderclap"): flag(3,"갑작스러운 극심한 두통: 즉시 응급 평가")
     if c is not None and c>2: flag(1,"CRT 지연: 측정 환경 및 말초 관류 재평가")
+    # Conservative infant perfusion floor; not a diagnosis of shock.
+    if age is not None and age < 0.25 and c is not None and c >= 3:
+        flag(2,"생후 3개월 미만 영아의 CRT 3초 이상: 말초 관류 저하 가능, 즉시 응급실 평가")
     if c is not None and c>=3 and (tach or symptoms.get("oliguria") or (number(lactate) or 0)>=2): flag(3,"말초 관류 저하 및 저혈압 동반: 쇼크 위험" if s is not None and low is not None and s<low and (d is None or d<s) else "말초 관류 저하 조합: 혈압과 무관하게 쇼크 가능")
     if symptoms.get("chest_pain") is True: flag(2,"흉통: 즉시 의료진 연락 및 응급 평가")
     if symptoms.get("dyspnea") is True: flag(2,"호흡곤란: 즉시 의료진 연락 및 응급 평가")
