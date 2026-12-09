@@ -13,6 +13,38 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_urine_grade_selection(self):
+        from special_tests import (URINE_GRADE_FIELDS, URINE_GRADE_OPTIONS, urine_grade_options,
+                                   urine_grade_label, special_tests_ui, report_parts)
+        class FakeUI:
+            def __init__(self):
+                self.session_state = {'key':'A', 'A:stx_v2_urine_enabled':True}
+                self.selects = {}
+            def caption(self, *args): pass
+            def toggle(self, label, key): return self.session_state.get(key, False)
+            def text_input(self, label, key): self.fail = key
+            def selectbox(self, label, options, index, key, format_func):
+                self.selects[key] = list(options)
+                self.session_state[key] = options[index]
+        ui = FakeUI()
+        self.assertEqual(special_tests_ui(ui), [])
+        self.assertEqual(len(ui.selects), 3)
+        self.assertFalse(hasattr(ui, 'fail'))
+        for field in URINE_GRADE_FIELDS:
+            key = 'A:stx_v2_'+field
+            self.assertEqual(ui.selects[key], list(URINE_GRADE_OPTIONS))
+            for grade in URINE_GRADE_OPTIONS[1:]:
+                ui.session_state[key] = grade
+                self.assertTrue(any(grade in line for line in special_tests_ui(ui)))
+                self.assertTrue(any(x.endswith(':'+grade) for x in report_parts(ui.session_state)))
+            ui.session_state[key] = 'legacy 2+'
+            special_tests_ui(ui)
+            self.assertEqual(ui.session_state[key], 'legacy 2+')
+        ui.session_state['key']='B'
+        self.assertEqual(report_parts(ui.session_state), [])
+        self.assertEqual(urine_grade_label(''), '미입력')
+        self.assertIn('legacy 2+', urine_grade_options('legacy 2+'))
+
     def test_reference_display(self):
         from special_tests import reference_caption, BANDS, GROUPS, COAG
         for k, _ in COAG + [f for _, fields in GROUPS.values() for f in fields]:

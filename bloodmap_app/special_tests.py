@@ -135,6 +135,22 @@ def interpret(state, labs=None):
     lines.extend(risk_screen(state, labs or {})[1])
     return list(dict.fromkeys(lines))
 
+URINE_GRADE_FIELDS = frozenset(('urine_protein', 'urine_blood', 'urine_wbc'))
+URINE_GRADE_OPTIONS = ('', '-', '±', '+', '++', '+++', '++++')
+
+
+def urine_grade_options(saved):
+    # Preserve legacy free-text values without silently changing the result.
+    options = list(URINE_GRADE_OPTIONS)
+    if saved is not None and str(saved).strip() and saved not in options:
+        options.append(saved)
+    return options
+
+
+def urine_grade_label(value):
+    return {'': '미입력', '-': '음성 (-)', '±': 'Trace (±)'}.get(value, str(value))
+
+
 def special_tests_ui(st=None, ctx=None):
     if st is None:
         import streamlit as st
@@ -152,6 +168,12 @@ def special_tests_ui(st=None, ctx=None):
     for group,(title,fields) in GROUPS.items():
         if st.toggle(title,key=key(group+'_enabled')):
             for k,label in fields:
-                st.text_input(label,key=key(k))
+                if k in URINE_GRADE_FIELDS:
+                    saved = state.get(key(k))
+                    options = urine_grade_options(saved)
+                    st.selectbox(label, options, index=options.index(saved) if saved in options else 0,
+                                 key=key(k), format_func=urine_grade_label)
+                else:
+                    st.text_input(label,key=key(k))
                 st.caption(reference_caption(k))
     return interpret(state,(ctx or {}).get('labs'))
