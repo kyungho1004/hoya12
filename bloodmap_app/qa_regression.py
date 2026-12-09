@@ -13,6 +13,20 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_infant_perfusion_and_hr(self):
+        from bloodmap_vital_p0 import vital_screen
+        from clinical_integration import assess_patient
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        v = dict(sbp=85,dbp=50,spo2=98,rr=42,crt=2,avpu='A',oxygen='실내공기')
+        age = 45/365.25
+        for crt, expected in [(2,0),(2.9,1),(3,2),(5,2)]:
+            self.assertEqual(vital_screen(dict(v,crt=crt),age,155,36.5,{})['severity'],expected)
+        self.assertEqual(vital_screen(dict(v,crt=5,sbp=60),age,155,38.1,{})['severity'],3)
+        with patch('renal_guard.confirmed_age',return_value=age):
+            _, reasons, contrib = assess_patient({},36.5,155,{},st=SimpleNamespace(session_state={}),wkey=lambda k:k,get_weights=lambda:{})
+            self.assertFalse(any(x['factor']=='빈맥(HR>130)' for x in contrib))
+
     def test_special_inventory_and_isolation(self):
         from special_tests import GROUPS, COAG, NOTES, interpret, critical_inputs
         fields = [k for k, _ in COAG] + [k for _, fields in GROUPS.values() for k, _ in fields]
