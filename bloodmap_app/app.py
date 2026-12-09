@@ -2066,9 +2066,11 @@ with t_chemo:
         return (disease_name.lower() in s.lower()) if s else False
 
     # P0: diagnosis mappings are informational, never a selection gate.
-    from onco_map import all_drug_options
+    from onco_map import normalized_drug_options, reconcile_drug_labels, drug_identity_index
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
-    pool_keys = all_drug_options(DRUG_DB, ONCO)
+    pool_keys = normalized_drug_options(DRUG_DB, ONCO)
+    _identity, _ = drug_identity_index(DRUG_DB, ONCO)
+    recommended = list(dict.fromkeys(_identity.get(k, k) for k in recommended))
     if recommended:
         st.caption("진단 관련 약제 정보 (추천 처방 아님): " + ", ".join(label_map.get(k, k) for k in recommended))
     else:
@@ -2097,14 +2099,16 @@ with t_chemo:
     if st.session_state.get(_drug_context_key) != _drug_context:
         if _drug_widget_key in st.session_state:
             _old_drugs = list(st.session_state[_drug_widget_key] or [])
-            _kept_drugs = [x for x in _old_drugs if x in pool_labels_sorted]
-            if len(_kept_drugs) != len(_old_drugs):
+            _kept_drugs, _unresolved_drugs = reconcile_drug_labels(_old_drugs, DRUG_DB, ONCO)
+            if _unresolved_drugs:
                 st.warning("일부 기존 약제 항목을 현재 목록에서 찾을 수 없습니다. 실제 투여 약제를 다시 확인하세요.")
             st.session_state[_drug_widget_key] = _kept_drugs
         st.session_state[_drug_context_key] = _drug_context
     # All medication selections are explicit; diagnosis mappings are lookup options only.
     if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
-        st.session_state[_drug_widget_key] = [x for x in st.session_state.pop("__synthetic_drugs") if x in pool_labels_sorted]
+        st.session_state[_drug_widget_key], _unresolved_synthetic = reconcile_drug_labels(st.session_state.pop("__synthetic_drugs"), DRUG_DB, ONCO)
+        if _unresolved_synthetic:
+            st.warning("가상환자 약제 매핑 확인 필요: " + ", ".join(map(str, _unresolved_synthetic)))
     _drug_defaults = []
     picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}

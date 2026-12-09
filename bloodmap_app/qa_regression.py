@@ -33,6 +33,28 @@ class Regression(unittest.TestCase):
                 self.assertIn('ECG/QT', row['monitors'])
         self.assertIn('ATRA', display_label('ATRA', db))
 
+    def test_drug_identity(self):
+        from drug_db import ensure_onco_drug_db, display_label
+        from onco_map import build_onco_map, drug_identity_index, normalized_drug_options, reconcile_drug_labels
+        from drug_toxicity import assess
+        db={}; ensure_onco_drug_db(db); onco=build_onco_map()
+        before=set(db); index,_=drug_identity_index(db,onco); options=normalized_drug_options(db,onco)
+        self.assertEqual(set(db),before)
+        self.assertTrue(before.issubset(index))
+        self.assertEqual(len(options),len({display_label(k,db).casefold() for k in options}))
+        for key in db:
+            if 'atra' in key.casefold(): self.assertEqual(index[key],'ATRA')
+            if 'arsenic trioxide' in key.casefold() or 'ato' in key.casefold() and '비소' in key or key.casefold()=='ato':
+                self.assertEqual(index[key],'Arsenic Trioxide')
+        for key in ('Cytarabine','Cytarabine IV','Cytarabine SC','Cytarabine HDAC','Paclitaxel','Nab-Paclitaxel'):
+            self.assertIn(key,options)
+        for key in ('ATRA','Arsenic Trioxide'):
+            old=[display_label(k,db) for k,t in index.items() if t==key]
+            self.assertEqual(reconcile_drug_labels(old,db,onco),([display_label(key,db)],[]))
+            self.assertIn('분화증후군 증상',assess([key],db,{})[0]['monitors'])
+        self.assertEqual(reconcile_drug_labels(['unknown drug'],db,onco),([],['unknown drug']))
+        self.assertFalse(any(' (' in k for k in options))
+
     def test_anthropometric_integrity(self):
         from renal_guard import evaluate
         from anthropometric_guard import screen

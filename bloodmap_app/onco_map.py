@@ -296,3 +296,67 @@ def all_drug_options(db, onco):
             for category in ("chemo", "targeted"):
                 keys.update(_canon(k) for k in mapping.get(category, []))
     return sorted(keys, key=lambda k: (k.casefold(), k))
+
+
+# P0: preserve legacy DB keys, expose one option per verified identity.
+def drug_identity_index(db, onco):
+    from drug_db import display_label
+    explicit = {"ato":"Arsenic Trioxide", "ara-c":"Cytarabine",
+                "methotrexate":"MTX", "mercaptopurine":"6-MP",
+                **{"ara-c "+r.lower():"Cytarabine "+r for r in ("IV","SC","HDAC")}}
+    keys = all_drug_options(db, onco)
+    def norm(x): return " ".join(x.split()).casefold()
+    base = {}
+    for k in keys:
+        if k.isascii() and "(" not in k and ")" not in k:
+            n = norm(k)
+            if n not in base or (base[n].islower() and not k.islower()): base[n] = k
+    def canonical(k): return explicit.get(norm(k), base.get(norm(k), k))
+    candidates = {}
+    for k in base.values():
+        target = canonical(k)
+        alias = db.get(k, {}).get("alias")
+        forms = [k, display_label(k, db)]
+        if alias:
+            forms += [alias, f"{alias} ({k})", f"{k} ({alias})"]
+        for f in forms: candidates.setdefault(norm(f), set()).add(target)
+    # Resolve nested generated mirrors only when every component identifies
+    # the same drug; never infer identity from similar toxicity.
+    candidates.setdefault(norm("시타라빈(Ara-C)"), set()).add("Cytarabine")
+    def resolve_form(k):
+        direct = candidates.get(norm(k), set())
+        if norm(k) == norm("시타라빈(Ara-C)"): return {"Cytarabine"}
+        if len(direct)==1: return direct
+        if " (" in k and k.endswith(")"):
+            for pos in range(len(k)):
+                if k[pos:pos+2] != " (": continue
+                a, b = resolve_form(k[:pos]), resolve_form(k[pos+2:-1])
+                if len(a)==1 and a==b: return a
+        return direct
+    index = {}
+    for k in keys:
+        targets = resolve_form(k)
+        # Explicit route/formulation names always outrank shared brand aliases.
+        target = canonical(k) if norm(k) in base else (next(iter(targets)) if len(targets)==1 else k)
+        index[k] = target if target in keys else k
+    labels = {}
+    for k, target in index.items():
+        for label in (k, display_label(k, db)):
+            labels.setdefault(norm(label), set()).add(target)
+    return index, labels
+
+def normalized_drug_options(db, onco):
+    index, _ = drug_identity_index(db, onco)
+    return sorted(set(index.values()), key=lambda k:(k.casefold(), k))
+
+def reconcile_drug_labels(values, db, onco):
+    from drug_db import display_label
+    index, labels = drug_identity_index(db, onco)
+    out, unresolved = [], []
+    for value in values:
+        targets = labels.get(" ".join(str(value).split()).casefold(), set())
+        target = index.get(value) or (next(iter(targets)) if len(targets)==1 else None)
+        if target is None: unresolved.append(value); continue
+        label = display_label(target, db)
+        if label not in out: out.append(label)
+    return out, unresolved
