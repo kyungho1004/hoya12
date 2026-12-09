@@ -39,6 +39,32 @@ class Regression(unittest.TestCase):
                 self.assertEqual(n, expected)
                 if n: self.assertTrue(notes)
 
+    def test_persistent_safety_lock(self):
+        from clinical_integration import persistent_safety_lock as lock, release_persistent_safety_lock as release, severity_of
+        from unittest.mock import patch
+        state = {}; a = lambda k: 'A:'+k; b = lambda k: 'B:'+k
+        def run(n, key=a, labs=None, pain=0):
+            return severity_of(lock(state,key,f'LEVEL {n}', ['test'], labs or {},36.8,80,{'pain_score':pain})[0])
+        with patch('bloodmap_vital_p0.vital_screen', return_value={'severity':0,'missing':[]}), patch('renal_guard.confirmed_age',return_value=55):
+            self.assertEqual(run(2,labs={'K':6}),2)
+            self.assertEqual(run(3,labs={'K':6}),3)
+            self.assertEqual(run(0),3)
+            self.assertFalse(release(state,a,confirmed=True,reason='review'))
+            self.assertEqual(run(0,b),0)
+            self.assertEqual(run(0,labs={'K':4},pain=None),3)
+            self.assertFalse(release(state,a,confirmed=True,reason='review'))
+            self.assertEqual(run(0,labs={'K':4}),3)
+            self.assertFalse(release(state,a,confirmed=False,reason='review'))
+            self.assertFalse(release(state,a,confirmed=True,reason=' '))
+            self.assertTrue(release(state,a,confirmed=True,reason='review'))
+            self.assertEqual(run(0),0)
+            self.assertEqual(len(state[a('persistent_safety_lock_audit_v1')]),1)
+            self.assertEqual(run(2),2)
+            self.assertFalse(release(state,a,confirmed=True,reason='review'))
+        with patch('bloodmap_vital_p0.vital_screen', return_value={'severity':0,'missing':['sbp']}):
+            self.assertEqual(run(0),2)
+            self.assertFalse(release(state,a,confirmed=True,reason='review'))
+
     def test_source_inventory(self):
         hashes = {}
         for name in REQUIRED:
