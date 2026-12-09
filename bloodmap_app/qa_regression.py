@@ -33,6 +33,22 @@ class Regression(unittest.TestCase):
                 self.assertIn('ECG/QT', row['monitors'])
         self.assertIn('ATRA', display_label('ATRA', db))
 
+    def test_scoped_drugs(self):
+        from drug_db import ensure_onco_drug_db, display_label
+        from onco_map import build_onco_map, scoped_drug_options, normalized_drug_options
+        db={}; ensure_onco_drug_db(db); onco=build_onco_map()
+        full=normalized_drug_options(db,onco)
+        for group, diseases in onco.items():
+            for dx in diseases:
+                basic=scoped_drug_options(db,onco,group,dx)
+                self.assertTrue(set(basic)<=set(full))
+                self.assertEqual(scoped_drug_options(db,onco,group,dx,show_all=True),full)
+                self.assertIn('ATRA',scoped_drug_options(db,onco,group,dx,['atra']))
+        aml=scoped_drug_options(db,onco,'혈액암','AML')
+        self.assertIn('ATRA',aml); self.assertIn('Arsenic Trioxide',aml)
+        self.assertNotIn('Paclitaxel',aml)
+        self.assertIn('Paclitaxel',scoped_drug_options(db,onco,'혈액암','AML',[display_label('Paclitaxel',db)]))
+
     def test_drug_identity(self):
         from drug_db import ensure_onco_drug_db, display_label
         from onco_map import build_onco_map, drug_identity_index, normalized_drug_options, reconcile_drug_labels

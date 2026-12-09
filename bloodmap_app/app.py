@@ -2066,16 +2066,21 @@ with t_chemo:
         return (disease_name.lower() in s.lower()) if s else False
 
     # P0: diagnosis mappings are informational, never a selection gate.
-    from onco_map import normalized_drug_options, reconcile_drug_labels, drug_identity_index
+    from onco_map import normalized_drug_options, reconcile_drug_labels, drug_identity_index, scoped_drug_options
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
-    pool_keys = normalized_drug_options(DRUG_DB, ONCO)
     _identity, _ = drug_identity_index(DRUG_DB, ONCO)
     recommended = list(dict.fromkeys(_identity.get(k, k) for k in recommended))
     if recommended:
         st.caption("진단 관련 약제 정보 (추천 처방 아님): " + ", ".join(label_map.get(k, k) for k in recommended))
     else:
         st.caption("진단 관련 약제 매핑 없음 — 전체 목록에서 선택할 수 있습니다.")
-    st.caption("전체 등록 약제 검색/선택 가능 · 진단 및 성인/소아 모드와 무관 · 실제 투여/계획 기록용")
+    _drug_widget_key = wkey("drug_pick_manual_v1")
+    _show_all_drugs = st.checkbox("전체 등록 약제 보기", value=False, key=wkey("drug_show_all_v2"))
+    _prior_drugs = list(st.session_state.get(_drug_widget_key) or [])
+    if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
+        _prior_drugs += list(st.session_state["__synthetic_drugs"])
+    pool_keys = scoped_drug_options(DRUG_DB, ONCO, group, disease, _prior_drugs, _show_all_drugs)
+    st.caption("기본: 진단 관련 약제 및 기존 선택 · 전체 보기에서 다른 약제 선택 가능 · 처방 권고 아님")
     if not DRUG_DB:
         st.error("약제 DB 로딩 실패 또는 비어 있음 — 약제 안전성 평가 제한")
 

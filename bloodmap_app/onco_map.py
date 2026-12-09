@@ -360,3 +360,18 @@ def reconcile_drug_labels(values, db, onco):
         label = display_label(target, db)
         if label not in out: out.append(label)
     return out, unresolved
+
+
+def scoped_drug_options(db, onco, group, disease, selected=(), show_all=False):
+    """Browse related drugs by default; retain all explicit selections."""
+    index, _ = drug_identity_index(db, onco)
+    full = normalized_drug_options(db, onco)
+    mapping = onco.get(group or "", {}).get(disease or "", {})
+    related = list(mapping.get("chemo", [])) + list(mapping.get("targeted", []))
+    if group == "혈액암" and disease in ("AML", "APL"):
+        related += ["ATRA", "Arsenic Trioxide"]
+    from drug_db import display_label
+    labels, _ = reconcile_drug_labels(selected, db, onco)
+    retained = {k for k in full if display_label(k, db) in labels}
+    scoped = {index.get(_canon(k), _canon(k)) for k in related} | retained
+    return full if show_all else [k for k in full if k in scoped]
