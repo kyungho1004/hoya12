@@ -1028,6 +1028,8 @@ with t_vitals:
     with _vital_top[1]:
         hr = st.text_input("심박수 (회/분)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="예: 80", help="혈압계 또는 산소포화도 측정기의 맥박 숫자(PR)를 입력하거나, 안정 상태에서 1분간 맥박을 세세요.")
 
+    from antipyretic_guard import temperature_guidance
+    st.caption(temperature_guidance(temp))
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
     from bloodmap_vital_p0 import render_independent_triage

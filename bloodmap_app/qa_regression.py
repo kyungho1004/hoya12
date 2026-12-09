@@ -239,6 +239,36 @@ class Regression(unittest.TestCase):
                 self.assertEqual(result['severity'],expected)
         self.assertIn('LEVEL 3',v.merge_vital_level('LEVEL 3',[],v.vital_screen(base,55,80,36.8,{}))[0])
 
+    def test_temperature_integrity(self):
+        from bloodmap_vital_p0 import vital_screen
+        from emergency_engine import assess
+        from antipyretic_guard import temperature_guidance
+        from clinical_integration import assess_patient, severity_of, persistent_safety_lock
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        v = dict(sbp=115,dbp=75,spo2=99,rr=18,crt=1.5,avpu='A',oxygen='실내공기')
+        for t in (3.65,3.68,365,368,46,-1,'abc'):
+            r = vital_screen(v,55,80,t,{})
+            self.assertEqual(r['severity'],1)
+            self.assertIn('temp',r['missing'])
+            self.assertEqual(assess({'ANC':100},t,{},True),[])
+            self.assertEqual(vital_screen(dict(v,spo2=85),55,80,t,{})['severity'],3)
+        for t,n in [(28,3),(34,2),(36.5,0),(36.9,0),(37.5,0),(40,2)]:
+            self.assertEqual(vital_screen(v,55,80,t,{})['severity'],n)
+        self.assertIn('고려 가능',temperature_guidance(37.5))
+        self.assertNotIn('고려 가능',temperature_guidance(37.49))
+        self.assertTrue(assess({'ANC':100},38,{},True))
+        state = {'vital_'+k:x for k,x in v.items()}
+        labs = {'K':4,'Na':140,'Ca':9.5,'iCa':1.2,'ANC':3000,'Glu':90,'Hb':13,'PLT':200}
+        with patch('renal_guard.confirmed_age',return_value=55):
+            for t in (3.65,365):
+                level, reasons, _ = assess_patient(labs,t,80,{'pain_score':0},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+                self.assertLess(severity_of(level),2)
+                persistent_safety_lock(state,lambda k:k,level,reasons,labs,t,80,{'pain_score':0})
+                self.assertNotIn('persistent_safety_lock_v1',state)
+            level, _, _ = assess_patient(dict(labs,K=6.5),3.65,80,{},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+            self.assertEqual(severity_of(level),3)
+
     def test_fever(self):
         from clinical_integration import fever_context
         for anc,temp,history,expected in [(120,36.8,True,True),(120,36.8,False,False),(120,38,False,True),(500,36.8,True,False)]:
