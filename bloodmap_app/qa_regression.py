@@ -13,6 +13,21 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_universal_integrity_and_chaos(self):
+        from data_integrity_guard import validate_labs, normalize_crp
+        from chaos_clinical import run_suite
+        for raw in (65,120,680):
+            clean, errors = validate_labs({'K':raw,'Na':138})
+            self.assertIsNone(clean['K']); self.assertEqual(clean['Na'],138); self.assertTrue(errors)
+        for raw in (6.5,12,30):
+            self.assertEqual(validate_labs({'K':raw})[0]['K'],raw)
+        self.assertEqual(normalize_crp(2.1,'mg/dL'),(21,None))
+        self.assertEqual(normalize_crp(2.1,'mg/L'),(2.1,None))
+        self.assertIsNone(normalize_crp(2.1,'미확인')[0])
+        for seed in (42,20261209,73):
+            result=run_suite(seed,100)
+            self.assertEqual(result['failures'],[])
+
     def test_clinical_flexibility(self):
         from drug_db import ensure_onco_drug_db, display_label
         from onco_map import all_drug_options, build_onco_map, auto_recs_by_dx
