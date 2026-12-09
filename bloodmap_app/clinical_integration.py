@@ -283,6 +283,10 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if alb is not None and tp is not None and alb > tp:
         severity = max(severity, 1)
         reasons.append('Alb/총단백 조합 오류: 알부민이 총단백을 초과합니다. 동일 검체·단위·채혈 시점 확인; 기존 응급 경보 유지.')
+    ica, ca = number(labs.get('iCa')), number(labs.get('Ca'))
+    if ica is not None and ca is not None and ica * 4.0078 > ca:
+        severity = max(severity, 2)
+        reasons.append('Ca/iCa 조합 재확인 필요: 환산 이온화 칼슘이 총칼슘을 초과합니다. 동일 검체·채혈 시점·단위 확인 및 즉시 의료진 평가; 자동 단위 보정 금지, 기존 응급 경보 유지.')
     missing = [k for k in ('K','Na','iCa','Hb','ANC','PLT','Glu') if labs.get(k) is None]
     if missing:
         reasons.append('핵심 검사 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
@@ -669,9 +673,12 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     v = vital_screen(vital_inputs(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey), hr, temp, symptoms)
     score = number((symptoms or {}).get("pain_score"))
     record["current"] = current
+    from anthropometric_guard import screen as body_screen
+    from renal_guard import profile
+    _, body_errors = body_screen(profile(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey))
     record["ready"] = bool(current < 2 and v["severity"] == 0 and not v["missing"]
         and score is not None and 0 <= score <= 10 and score == int(score)
-        and not errors and not state.get(wkey("lab_input_errors"))
+        and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
     state[key] = record
     locked = record["severity"]
