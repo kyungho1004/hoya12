@@ -116,7 +116,7 @@ def interpret(state, labs=None):
         n=number(value)
         if n is None or (k in ('inr','aptt','pt','control','uln') and n==0):
             lines.append(f'입력 오류: {label} — 숫자 및 단위 확인')
-        else: lines.append(f'검사값: {label} = {n:g} — {value_note(k,n)}')
+        else: lines.append(f'검사값: {label} = {n:g} — {value_note(k,n)} | {reference_caption(k)}')
     if critical:
         if critical['unit'] not in ('FEU','DDU') and state.get(_key(state,'dd')):
             lines.append('D-dimer 단위 미확인 — 응고 점수 계산 제외')
@@ -131,7 +131,7 @@ def interpret(state, labs=None):
             if value is None or not str(value).strip(): continue
             if group!='urine' and k not in TEXT_FIELDS and not _valid_value(k, value):
                 lines.append(f'입력 오류: {label} — 숫자 확인'); continue
-            lines.append(f'{label}: {value} — '+(value_note(k,number(value))+'; ' if k in BANDS and number(value) is not None else '')+NOTES[k])
+            lines.append(f'{label}: {value} — '+(value_note(k,number(value))+'; ' if k in BANDS and number(value) is not None else '')+NOTES[k]+" | "+reference_caption(k))
     lines.extend(risk_screen(state, labs or {})[1])
     return list(dict.fromkeys(lines))
 

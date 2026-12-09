@@ -1713,6 +1713,29 @@ def lab_reference_caption(abbr, is_peds, age):
     upper = f"< {hi:g}" if abbr == "K" else f"{hi:g}"
     return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (검사실 기준 우선)"
 
+def lab_display_status(abbr, value, is_peds, age):
+    """Display only; never changes clinical severity or validated values."""
+    import math
+    if value is None or value == "":
+        return "미입력 또는 입력 확인 필요 — 판정 보류"
+    try:
+        n = float(value)
+        if not math.isfinite(n) or n < 0: raise ValueError()
+    except (TypeError, ValueError, OverflowError):
+        return "입력 확인 필요 — 판정 보류"
+    if age is None or age < 1:
+        return "연령별 기준 확인 — 판정 보류"
+    if abbr == "LDH" and n < 100:
+        return "낮을 가능성 — 단위·검사실 기준 확인"
+    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    if rng is None:
+        return "검사실 기준 확인 — 판정 보류"
+    lo, hi = rng
+    if n < lo: return "⬇️ 간이 기준보다 낮음"
+    if n > hi or (abbr == "K" and n == hi): return "⬆️ 간이 기준보다 높음"
+    return "간이 범위 내 — 정상 확정 아님"
+
+
 def lab_validate(abbr: str, val, is_peds: bool):
     rng = lab_ref(is_peds).get(abbr)
     if rng is None or val in (None, ""):
@@ -1841,12 +1864,8 @@ with t_labs:
                     msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
                 input_errors.append(msg)
                 st.warning(msg)
-            msg = lab_validate(abbr, values[abbr], use_peds)
-            if msg:
-                if msg == "정상범위":
-                    st.caption("간이 범위 내 — 정상 확정 아님" if reference_age is not None and reference_age >= 1 else "연령별 정상 여부 확인 필요")
-                else:
-                    st.caption("⚠️ " + msg)
+            if str(val).strip():
+                st.caption(lab_display_status(abbr, values[abbr], use_peds, reference_age))
     from emergency_engine import sanitize_labs
     st.session_state[wkey("lab_input_errors")] = input_errors
     labs_dict, _ = sanitize_labs(st.session_state.get(wkey("labs_dict"), {}))
@@ -3532,7 +3551,7 @@ with t_report:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
                 unit = LAB_UNITS.get(abbr, "")
                 if v not in (None, ""):
-                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit}")
+                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit} | {lab_reference_caption(abbr, use_peds, reference_age)} | {lab_display_status(abbr, v, use_peds, reference_age)}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
                     if abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
                         lab_lines.append(f"- {abbr} ({kor}): 혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다.")
