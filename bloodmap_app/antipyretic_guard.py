@@ -52,7 +52,20 @@ def interval_end(drug, last, now, prescribed_hours=None):
         minimum = prescribed_hours
     return last + timedelta(hours=minimum)
 
+def temperature_guidance(raw):
+    from bloodmap_vital_p0 import number
+    t = number(raw)
+    if t is None or not 20 <= t <= 45:
+        return '체온 미확인 또는 입력 오류: 재측정 후 판단. 자동 투약 금지.'
+    if t < 35:
+        return '저체온: 응급 평가 필요. 해열제 고려 대상 아님.'
+    if t < 37.5:
+        return '37.5℃ 미만: 체온만으로 해열제를 권장하지 않습니다. 측정 부위와 증상 확인.'
+    return '37.5℃ 이상: 불편감과 처방에 따라 해열제 고려 가능. 자동 투약 권장 아님. 항암 중 발열은 치료팀 지침 우선; 응급 평가를 지연하지 마세요.'
+
+
 def render_interval_reference(st):
+    st.caption('37.5℃ 이상은 불편감 및 처방에 따라 해열제 고려 안내 기준이며, 투약 적응증이나 응급도 기준이 아닙니다.')
     st.markdown('**일반 소아 속방형 해열제 복용 간격**: 아세트아미노펜 4~6시간 / 이부프로펜 6~8시간')
     st.caption('제품 설명서·처방의 간격과 최대 횟수 우선. 생후 3개월 미만은 의료진 확인, 이부프로펜은 생후 6개월 미만 또는 탈수·신장질환·출혈 위험 시 임의 사용 금지. 동일 성분 중복 주의.')
     st.warning('항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요. 심한 호흡곤란·의식저하는 즉시 119.')

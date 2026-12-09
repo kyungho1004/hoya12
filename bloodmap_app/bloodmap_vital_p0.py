@@ -66,7 +66,6 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         else: vals[k]=n
     # Out-of-range measurements are not accepted as valid, but must not hide danger.
     for key, raw, condition in (
-        ('체온', temp, lambda n: n < 20),
         ('심박수', hr, lambda n: n > 350),
         ('호흡수', v.get('rr'), lambda n: n > 200),
         ('수축기 혈압', v.get('sbp'), lambda n: n == 0 or n > 350),
@@ -110,9 +109,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     # App-specific escalation thresholds; measurement site is not established.
     bt = vals.get("temp")
     # Provisional conservative safety policy; not a heatstroke diagnosis.
-    raw_bt = number(temp)
-    if raw_bt is not None and raw_bt > 45:
-        flag(2, "체온 입력 범위 초과(45℃ 초과): 단위 및 측정값 즉시 확인; 실제 고체온 가능성 때문에 응급 평가 지연 금지")
+    if temp not in (None, "") and bt is None:
+        flag(1, "체온 입력 확인 필요: 소수점·섭씨 단위 확인 및 즉시 재측정. 정상 판정 불가; 의식저하·호흡곤란 등 위급 증상이 있으면 재측정으로 응급 평가를 지연하지 마세요.")
     if bt is not None and bt >= 40:
         flag(2, "중증 고체온 가능(40℃ 이상): 즉시 의료진 평가 및 재측정; 의식 변화 동반 시 119")
     if bt is not None and bt < 36:

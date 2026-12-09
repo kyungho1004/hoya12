@@ -36,6 +36,7 @@ def sanitize_labs(labs):
 def assess(labs, temp, symptoms, oncology=None):
     labs, symptoms = labs or {}, symptoms or {}
     a, t = number(labs.get('ANC')), number(temp)
+    if t is not None and not 20 <= t <= 45: t = None
     flags = []
     for key, reason in (
         ('confusion', '의식저하/혼돈'),
@@ -74,6 +75,7 @@ def assess_pediatric(*, fever, max_temp, anc=None, age_years=None, oncology=None
                      abd_pain=False, other_symptoms=False):
     """Conservative screening, not a validated pediatric triage score."""
     t = number(max_temp)
+    if t is not None and not 20 <= t <= 45: t = None
     age = number(age_years)
     a = number(anc)
     fever38 = fever in ("38~38.5", "38.5~39", "39 이상") or (t is not None and t >= 38)

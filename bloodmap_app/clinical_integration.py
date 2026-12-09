@@ -244,6 +244,7 @@ def home_symptom_screen(labs, symptoms, temp=None, oncology=None):
     if pain and score == 0:
         add(1, '복통 선택과 통증 0점이 상충: 현재 증상 재확인')
     anc, temperature = number(labs.get('ANC')), number(temp)
+    if temperature is not None and not 20 <= temperature <= 45: temperature = None
     if pain:
         add(1, '복통: 치료팀에 신속히 문의; 위치·강도·지속시간 및 동반 증상 확인')
     if s.get('right_lower_abdominal_pain') or s.get('severe_abdominal_pain'):
@@ -486,6 +487,7 @@ def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vita
     worsening = trend == '악화'
     moderate = score is not None and score >= 4
     anc, t = number((labs or {}).get('ANC')), number(temp)
+    if t is not None and not 20 <= t <= 45: t = None
     high_risk = oncology is True or (anc is not None and anc < 500)
     if score == 0:
         add(1, '현재 통증 0점과 선택한 증상이 상충합니다. 현재 증상을 재확인하세요.')
@@ -559,6 +561,7 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     c = _try_float((labs or {}).get("CRP"))
     h = _try_float((labs or {}).get("Hb"))
     t = _try_float(temp_c)
+    if t is not None and not 20 <= t <= 45: t = None
     heart = _try_float(hr)
 
     W = get_weights()
