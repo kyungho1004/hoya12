@@ -65,6 +65,13 @@ BANDS = {'inr':(.8,1.2), 'aptt':(20,40), 'fib':(150,400),
          'pct':(0,.5), 'gas_ph':(7.35,7.45)}
 
 
+def reference_caption(k):
+    if k not in BANDS:
+        return '참고범위: 검사법·연령·검사실 기준 확인 (고정 범위 미설정)'
+    lo, hi = BANDS[k]
+    span = f'{lo:g} ~ {hi:g}' if hi is not None else f'하한 {lo:g} (상한 미설정)'
+    return f'간이 선별 참고범위: {span} (검사실 기준 우선; 정상 확정 아님)'
+
 def value_note(k, n):
     if k not in BANDS: return '검사실 참고범위 확인'
     lo, hi = BANDS[k]
@@ -135,12 +142,16 @@ def special_tests_ui(st=None, ctx=None):
     key=lambda name:_key(state,name)
     st.caption('검사실 단위와 참고범위를 확인하세요. 미입력은 정상으로 간주하지 않습니다.')
     if st.toggle('응고검사·Lactate',key=key('coag_enabled')):
-        for k,label in COAG: st.text_input(label,key=key(k))
+        for k,label in COAG:
+            st.text_input(label,key=key(k))
+            st.caption(reference_caption(k))
         st.selectbox('D-dimer 단위 (실측과 상한 동일)', ['미확인','FEU','DDU'],key=key('unit'))
         st.selectbox('검사실 D-dimer 상승 분류',['미확인','none','moderate','strong'],key=key('category'))
         st.checkbox('DIC 관련 기저질환/임상 맥락 의료진 확인',key=key('context'))
         st.checkbox('비표준 PT 대조값/상한 단위 의료진 확인',key=key('reference_confirm'))
     for group,(title,fields) in GROUPS.items():
         if st.toggle(title,key=key(group+'_enabled')):
-            for k,label in fields: st.text_input(label,key=key(k))
+            for k,label in fields:
+                st.text_input(label,key=key(k))
+                st.caption(reference_caption(k))
     return interpret(state,(ctx or {}).get('labs'))

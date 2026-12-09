@@ -1698,6 +1698,21 @@ LAB_UNITS = {"CRP":" mg/L","WBC":" ×10³/µL", "PLT":" ×10³/µL", "ANC":" /µ
 def lab_ref(is_peds: bool):
     return LAB_REF_PEDS if is_peds else LAB_REF_ADULT
 
+# Display-only screening references: do not alter clinical thresholds or lab_validate.
+LAB_DISPLAY_EXTRA = {"K": (3.5, 5.5), "iCa": (1.12, 1.32), "Mg": (1.7, 2.4),
+                     "Cl": (98, 107), "HCO3": (22, 29)}
+
+def lab_reference_caption(abbr, is_peds, age):
+    if age is None or age < 1:
+        return "참고범위: 연령별 검사실 기준 확인 (간이 범위 적용 보류)"
+    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    if rng is None:
+        return "참고범위: 연령·검사실 기준 확인 (고정 범위 미설정)"
+    lo, hi = rng
+    # K=5.5 is the existing warning boundary, not a normal inclusive upper limit.
+    upper = f"< {hi:g}" if abbr == "K" else f"{hi:g}"
+    return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (검사실 기준 우선)"
+
 def lab_validate(abbr: str, val, is_peds: bool):
     rng = lab_ref(is_peds).get(abbr)
     if rng is None or val in (None, ""):
@@ -1784,6 +1799,8 @@ with t_labs:
     plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
     crp_unit = st.selectbox("CRP 검사결과 단위", ["미확인", "mg/L", "mg/dL"], key=wkey("crp_input_unit_v1"))
     from data_integrity_guard import normalize_crp, validate_labs
+    from renal_guard import confirmed_age
+    reference_age = confirmed_age(st.session_state, wkey)
     cols = st.columns(4)
     values = {}
     input_errors = []
@@ -1801,6 +1818,7 @@ with t_labs:
                 unit = " (단위 선택 필요)" if plt_unit == "미확인" else " " + plt_unit
             if abbr == "CRP": unit = " (" + crp_unit + ")"
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
+            st.caption(lab_reference_caption(abbr, use_peds, reference_age))
             plt_error = None
             if abbr == "PLT" and str(val).strip():
                 values[abbr], plt_error = normalize_platelet(val, plt_unit)
@@ -1825,7 +1843,10 @@ with t_labs:
                 st.warning(msg)
             msg = lab_validate(abbr, values[abbr], use_peds)
             if msg:
-                st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
+                if msg == "정상범위":
+                    st.caption("간이 범위 내 — 정상 확정 아님" if reference_age is not None and reference_age >= 1 else "연령별 정상 여부 확인 필요")
+                else:
+                    st.caption("⚠️ " + msg)
     from emergency_engine import sanitize_labs
     st.session_state[wkey("lab_input_errors")] = input_errors
     labs_dict, _ = sanitize_labs(st.session_state.get(wkey("labs_dict"), {}))
