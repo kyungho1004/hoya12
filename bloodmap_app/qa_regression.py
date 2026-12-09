@@ -13,6 +13,28 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_report_path_reproduction(self):
+        from types import SimpleNamespace
+        from clinical_integration import assess_patient, severity_of, persistent_safety_lock
+        from special_tests import report_parts
+        state={'key':'A'}; key=lambda k:'A:'+k
+        values={'age_years':12,'vital_sbp':110,'vital_dbp':60,'vital_spo2':99,'vital_rr':18,'vital_crt':1.5,'vital_avpu':'A','stx_v2_coag_enabled':True,'stx_v2_inr':'12','stx_v2_fib':'80','stx_v2_lactate':'8','stx_v2_pt':'24','stx_v2_control':'24','stx_v2_dd':'80','stx_v2_uln':'24','stx_v2_unit':'미확인'}
+        state.update({key(k):v for k,v in values.items()})
+        labs={'K':5.8,'iCa':.9,'Cr':.2,'LDH':90,'Na':140,'Ca':8.8,'Hb':12,'PLT':160,'ANC':2400,'Glu':100,'WBC':14,'Alb':5.4,'T.P':8,'Cl':90}
+        def run():
+            return assess_patient(labs,36.8,80,{'pain_score':0},st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+        level,notes,_=run()
+        self.assertEqual(severity_of(level),3)
+        for phrase in ('중증 응고 이상','고젖산혈증','INR/PT 대조 불일치','칼륨 상승·이온화 칼슘 감소','소아 Cr 낮은 값','LDH 감소 가능'):
+            self.assertTrue(any(phrase in n for n in notes),phrase)
+        persistent_safety_lock(state,key,level,notes,labs,36.8,80,{'pain_score':0})
+        state[key('stx_v2_coag_enabled')]=False
+        level,notes,_=run()
+        self.assertEqual(severity_of(level),2)
+        self.assertFalse(any('고젖산혈증' in n for n in notes))
+        self.assertEqual(severity_of(persistent_safety_lock(state,key,level,notes,labs,36.8,80,{'pain_score':0})[0]),3)
+        self.assertEqual(report_parts(state),[])
+
     def test_special_dynamic_and_export(self):
         from special_tests import interpret, report_parts, risk_screen, GROUPS, COAG
         state={'key':'A'}

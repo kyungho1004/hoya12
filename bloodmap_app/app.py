@@ -537,9 +537,32 @@ def normalize_platelet(raw, unit):
 
 
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
+    import clinical_integration as _ci
     from clinical_integration import assess_patient, persistent_safety_lock, severity_of, LABELS
     level, reasons, contrib = assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
                           get_weights=get_weights, _trace=_trace)
+    # Verify the actual runtime modules before applying the persistent lock.
+    try:
+        import special_tests as _active_special
+        from pathlib import Path as _PolicyPath
+        _expected = "P0-INTEGRATION-20261210-R2"
+        _base = _PolicyPath(__file__).resolve().parent
+        if (getattr(_ci, "CLINICAL_POLICY_VERSION", None) != _expected
+                or getattr(_active_special, "SPECIAL_POLICY_VERSION", None) != _expected
+                or _active_special is not _sp
+                or any(_PolicyPath(m.__file__).resolve().parent != _base for m in (_ci, _active_special))):
+            raise RuntimeError("policy mismatch")
+        _special_floor, _special_notes = _active_special.risk_screen(st.session_state, labs)
+        level = LABELS[max(severity_of(level), _special_floor)]
+        reasons = list(dict.fromkeys(reasons + _special_notes))
+        if _trace is not None:
+            _trace["special policy"] = _active_special.SPECIAL_POLICY_VERSION
+            _trace["special floor"] = _special_floor
+            _trace["pre-lock level"] = severity_of(level)
+    except Exception:
+        level = LABELS[max(2, severity_of(level))]
+        reasons.append("임상 모듈 버전/연동 확인 실패: 정상 판정 불가; 의료진 확인 및 관리자 배포 점검 필요")
+
     try:
         level, reasons = persistent_safety_lock(st.session_state, wkey, level, reasons, labs, temp_c, hr, symptoms)
     except Exception:
@@ -3010,7 +3033,9 @@ def _build_hospital_summary(triage):
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
-    risk_line = " · ".join(dict.fromkeys(triage_reasons)) or "입력 정보에 따른 제한적 평가"
+    risk_line = " · ".join(dict.fromkeys(r for r in triage_reasons if not r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"))) or "입력 정보에 따른 제한적 평가"
+    if any(r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):") for r in triage_reasons):
+        risk_line += " · 이전 경보 상세는 전체 보고서 참조 (잠금 유지)"
     from emergency_engine import number, coagulation_screen
     # P0 QR hotfix: use the same module instance as the special-test UI.
     _critical_reader = getattr(_sp, "critical_inputs", None)
