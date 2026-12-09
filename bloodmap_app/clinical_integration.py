@@ -17,6 +17,9 @@ def renal_risk_screen(labs, age, symptoms):
     # Existing app reference upper limits; broad pediatric range is not age-specific.
     upper = 0.8 if age is not None and 1 <= age < 18 else 1.2
     severity, notes = 0, []
+    if cr is not None and age is not None and 10 <= age < 18 and cr < .3:
+        severity = 1
+        notes.append('소아 Cr 낮은 값: 연령·근육량·단위 및 검사실 기준 확인; 신기능 정상 확정 아님')
     if cr is not None and cr > 0 and cr >= 2 * upper:
         severity = 2
         notes.append('현저한 Cr 상승(mg/dL 기준): 기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님')
@@ -335,6 +338,8 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
             return critical_inputs(raw=True, state=st.session_state)
         return critical_inputs(raw=True)
     critical = run('특수검사 입력', special, {})
+    from special_tests import risk_screen
+    raise_to(*run('특수검사 통합', lambda: risk_screen(st.session_state, labs), (0, [])))
     def coag():
         from emergency_engine import coagulation_screen
         return coagulation_screen(labs, critical)
@@ -366,6 +371,11 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     es, en = run('중증 전해질', lambda: critical_electrolytes(labs, aki, tls_severity >= 2, age=renal_age), (0, []))
     raise_to(es, en)
     k, mg = number(labs.get('K')), number(labs.get('Mg'))
+    ic = number(labs.get('iCa'))
+    if k is not None and k >= 5.5 and ic is not None and ic <= 0.9:
+        raise_to(2, ['칼륨 상승·이온화 칼슘 감소 동반: 즉시 의료진 평가, ECG/QTc·Mg·pH·검체 확인'])
+    ld = number(labs.get('LDH'))
+    if ld is not None and ld < 100: raise_to(1, ['LDH 감소 가능: 단위 및 연령별 검사실 기준 확인'])
     if k is not None and mg is not None and mg < 1.7 and (k < 3.5 or k >= 5.5):
         reasons.append('칼륨·마그네슘 복합 이상: 부정맥 위험 평가, 심전도/QTc 및 심장 모니터링 필요성 확인; ECG/QTc는 이 판정에서 확인되지 않음')
         if aki in (2, 3):

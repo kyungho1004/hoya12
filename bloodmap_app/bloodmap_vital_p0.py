@@ -110,7 +110,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     bt = vals.get("temp")
     # Provisional conservative safety policy; not a heatstroke diagnosis.
     if temp not in (None, "") and bt is None:
-        flag(1, "체온 입력 확인 필요: 소수점·섭씨 단위 확인 및 즉시 재측정. 정상 판정 불가; 의식저하·호흡곤란 등 위급 증상이 있으면 재측정으로 응급 평가를 지연하지 마세요.")
+        flag(1, "체온 입력 확인 필요: 소수점·섭씨 단위 확인 및 즉시 재측정. 정상 판정 불가; 위급 증상이 있으면 응급 평가 지연 금지.")
     if bt is not None and bt >= 40:
         flag(2, "중증 고체온 가능(40℃ 이상): 즉시 의료진 평가 및 재측정; 의식 변화 동반 시 119")
     if bt is not None and bt < 36:
@@ -175,6 +175,7 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if av in ("V","P","U") or symptoms.get("confusion"): flag(3,"의식 저하: 즉시 소생 평가")
     if c is not None and c>=3 and tachypnea and (tach or c>=5): flag(3,"말초 관류 지연과 빈호흡 동반: 정상 혈압에서도 쇼크 가능, 즉시 응급 평가")
     if symptoms.get("thunderclap"): flag(3,"갑작스러운 극심한 두통: 즉시 응급 평가")
+    if c is not None and c>=3 and tachypnea: flag(2,"빈호흡 및 CRT 지연 동반: 안정 상태 재측정 및 즉시 응급 평가")
     if c is not None and c>2: flag(1,"CRT 지연: 측정 환경 및 말초 관류 재평가")
     # Conservative infant perfusion floor; not a diagnosis of shock.
     if age is not None and age < 0.25 and c is not None and c >= 3:

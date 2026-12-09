@@ -38,6 +38,64 @@ def _valid_value(k, value):
         except (ValueError, TypeError, OverflowError): return False
     return number(value) is not None
 
+def all_inputs(state):
+    """Raw active fields, including unconfirmed units; never read disabled groups."""
+    result = {}
+    groups = [('coag', COAG)] + [(g, fields) for g, (_, fields) in GROUPS.items()]
+    for group, fields in groups:
+        if not state.get(_key(state, group+'_enabled'), False): continue
+        for k, label in fields:
+            raw = state.get(_key(state,k))
+            if raw is not None and str(raw).strip(): result[k] = (label, str(raw))
+    return result
+
+
+def report_parts(state):
+    parts = [f'{label}:{raw}' for label, raw in all_inputs(state).values()]
+    if 'dd' in all_inputs(state):
+        parts.append('D-dimer FEU/DDU:'+str(state.get(_key(state,'unit')) or '미확인'))
+    return parts
+
+
+# Conservative screening bands, not age-specific reference intervals.
+BANDS = {'inr':(.8,1.2), 'aptt':(20,40), 'fib':(150,400),
+         'lactate':(.5,2), 'haptoglobin':(30,200), 'ldh':(100,None),
+         'pct':(0,.5), 'gas_ph':(7.35,7.45)}
+
+
+def value_note(k, n):
+    if k not in BANDS: return '검사실 참고범위 확인'
+    lo, hi = BANDS[k]
+    if n < lo: return '감소 가능 — 연령·검사법·검사실 기준 확인'
+    if hi is not None and n > hi: return '상승 가능 — 연령·검사법·검사실 기준 확인'
+    return '간이 선별범위 내 — 검사실 기준 확인; 정상 확정 아님' if hi is not None else '하한 선별 이상 없음 — 상한 및 검사실 기준 확인'
+
+
+def risk_screen(state, labs):
+    raw = all_inputs(state)
+    n = lambda k: number(raw.get(k, ('',None))[1])
+    level, notes = 0, []
+    def flag(l, msg):
+        nonlocal level
+        level=max(level,l); notes.append(msg)
+    for k,(label,value) in raw.items():
+        if k not in TEXT_FIELDS and not k in ('urine_protein','urine_blood','urine_wbc') and not _valid_value(k,value):
+            flag(1,f'{label} 입력 확인 필요 — 원본 유지')
+    for k in ('ldh','crp'):
+        a,b=n(k),number(labs.get(k.upper()))
+        if a is not None and b is not None and abs(a-b)>max(.01, .05*max(a,b)):
+            flag(1,f'{k.upper()} 일반/특수검사 불일치: 검체·시점·단위 확인; 자동 선택 금지')
+    if n('ldh') is not None and n('ldh')<100: flag(1,'특수 LDH 감소 가능: 단위·검사실 기준 확인')
+    if n('haptoglobin') is not None and n('haptoglobin')<30: flag(1,'Haptoglobin 감소 가능: 용혈·간기능·염증 및 망상적혈구 확인')
+    if n('troponin') is not None: flag(1,'Troponin 단위·검사법·99백분위 미확인: 정량 위험 판정 보류')
+    i,f,lc=n('inr'),n('fib'),n('lactate')
+    severe_coag=(i is not None and i>=5) or (f is not None and f<100)
+    if severe_coag: flag(2,'중증 응고 이상 가능: INR/Fibrinogen 원본·출혈 확인 및 즉시 응급 평가; DIC 확진 아님')
+    if lc is not None and lc>=4:
+        flag(3 if lc>=8 or severe_coag else 2,'고젖산혈증: 즉시 응급 평가 및 재검; 쇼크 확진 아님')
+    return level, notes
+
+
 def interpret(state, labs=None):
     lines=[]
     critical=critical_inputs(raw=True,state=state)
@@ -47,7 +105,7 @@ def interpret(state, labs=None):
         n=number(value)
         if n is None or (k in ('inr','aptt','pt','control','uln') and n==0):
             lines.append(f'입력 오류: {label} — 숫자 및 단위 확인')
-        else: lines.append(f'검사값: {label} = {n:g} — 검사실 참고범위 확인')
+        else: lines.append(f'검사값: {label} = {n:g} — {value_note(k,n)}')
     if critical:
         if critical['unit'] not in ('FEU','DDU') and state.get(_key(state,'dd')):
             lines.append('D-dimer 단위 미확인 — 응고 점수 계산 제외')
@@ -62,7 +120,8 @@ def interpret(state, labs=None):
             if value is None or not str(value).strip(): continue
             if group!='urine' and k not in TEXT_FIELDS and not _valid_value(k, value):
                 lines.append(f'입력 오류: {label} — 숫자 확인'); continue
-            lines.append(f'{label}: {value} — {NOTES[k]}')
+            lines.append(f'{label}: {value} — '+(value_note(k,number(value))+'; ' if k in BANDS and number(value) is not None else '')+NOTES[k])
+    lines.extend(risk_screen(state, labs or {})[1])
     return lines
 
 def special_tests_ui(st=None, ctx=None):

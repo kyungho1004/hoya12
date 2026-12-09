@@ -116,6 +116,10 @@ def validate_coag_inputs(special):
         if invalid or (unusual and clean.get("reference_confirm") is not True):
             errors.append(label + " 입력 재확인: 단위/검사실 기준 확인 전 계산 제외")
             clean[key] = None
+    i, pt, control = (number(clean.get(k)) for k in ('inr','pt','control'))
+    if i is not None and pt is not None and control is not None and control>0 and ((abs(pt/control-1)<.02 and abs(i-1)>.2) or (pt>control and i<.8) or (pt<control and i>1.2)):
+        errors.append('INR/PT 대조 불일치: 동일 검체 및 정상 평균 PT 확인; DIC 점수 보류')
+        clean['control']=None
     return clean, errors
 
 

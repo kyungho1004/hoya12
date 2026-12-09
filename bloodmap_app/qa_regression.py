@@ -13,6 +13,24 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_special_dynamic_and_export(self):
+        from special_tests import interpret, report_parts, risk_screen, GROUPS, COAG
+        state={'key':'A'}
+        for group, fields in [('coag',COAG)]+[(g,f) for g,(_,f) in GROUPS.items()]:
+            state['A:stx_v2_'+group+'_enabled']=True
+            for k,label in fields: state['A:stx_v2_'+k]='1'
+        self.assertEqual(len(report_parts(state)), 65)
+        state={'key':'A','A:stx_v2_hemolysis_enabled':True,'A:stx_v2_ldh':'1.2','A:stx_v2_haptoglobin':'1.2'}
+        self.assertTrue(any('불일치' in x for x in risk_screen(state,{'LDH':90})[1]))
+        self.assertTrue(any('Haptoglobin 감소' in x for x in interpret(state)))
+        state['A:stx_v2_ldh']='90'; state['A:stx_v2_haptoglobin']='120'
+        self.assertFalse(any('불일치' in x or 'Haptoglobin 감소' in x for x in interpret(state,{'LDH':90})))
+        state['key']='B'; self.assertEqual(report_parts(state),[])
+        state={'key':'A','A:stx_v2_coag_enabled':True,'A:stx_v2_lactate':'8','A:stx_v2_inr':'12','A:stx_v2_fib':'80'}
+        self.assertEqual(risk_screen(state,{})[0],3)
+        from emergency_engine import validate_coag_inputs
+        self.assertIsNone(validate_coag_inputs({'inr':12,'pt':24,'control':24})[0]['control'])
+
     def test_universal_integrity_and_chaos(self):
         from data_integrity_guard import validate_labs, normalize_crp
         from chaos_clinical import run_suite
