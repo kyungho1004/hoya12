@@ -1,0 +1,9 @@
+--- a/special_tests.py
++++ b/special_tests.py
+@@ -80,4 +80,6 @@
+     for group,(title,fields) in GROUPS.items():
+         if st.toggle(title,key=key(group+'_enabled')):
+             for k,label in fields: st.text_input(label,key=key(k))
++    from special_qa import render as render_special_qa
++    render_special_qa(st, key)
+     return interpret(state,(ctx or {}).get('labs'))
