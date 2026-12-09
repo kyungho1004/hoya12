@@ -537,9 +537,36 @@ def normalize_platelet(raw, unit):
 
 
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
-    from clinical_integration import assess_patient
-    return assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
+    from clinical_integration import assess_patient, persistent_safety_lock, severity_of, LABELS
+    level, reasons, contrib = assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
                           get_weights=get_weights, _trace=_trace)
+    try:
+        level, reasons = persistent_safety_lock(st.session_state, wkey, level, reasons, labs, temp_c, hr, symptoms)
+    except Exception:
+        level = LABELS[max(3, severity_of(level))]
+        reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
+    return level, reasons, contrib
+
+
+def render_safety_lock_release(route):
+    from clinical_integration import release_persistent_safety_lock
+    record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
+    if record.get("severity", 0) < 2:
+        return
+    st.error(f"🔒 Safety Lock — LEVEL {record['severity']} 유지 (현재 브라우저 세션)")
+    st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
+    with st.expander("Safety Lock 재평가 및 해제"):
+        if not record.get("ready"):
+            st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
+        with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
+            confirmed = st.checkbox("의료진이 기존 응급 원인과 재측정 결과를 확인했으며 경보 해제를 안내했습니다.")
+            reason = st.text_input("재평가/입력 정정 및 해제 근거", max_chars=500)
+            submitted = st.form_submit_button("재평가 후 잠금 해제", disabled=not record.get("ready", False))
+        if submitted:
+            if release_persistent_safety_lock(st.session_state, wkey, confirmed=confirmed, reason=reason):
+                st.rerun()
+            else:
+                st.warning("의료진 확인 및 해제 근거가 필요합니다.")
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -1178,6 +1205,8 @@ with t_home:
     if (level, reasons) != (level_tmp, reasons_tmp):
         _message = "응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons))
         (st.error if level.startswith("🚨") else st.warning if level.startswith("🟧") else st.info)(_message)
+
+    render_safety_lock_release("home")
 
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
@@ -3021,6 +3050,7 @@ with t_report:
             _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
             with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
                 st.code("\n".join(_diag_lines))
+    render_safety_lock_release("report")
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
     if _critical_report:
