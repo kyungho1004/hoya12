@@ -13,6 +13,25 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_reference_display(self):
+        from special_tests import reference_caption, BANDS, GROUPS, COAG
+        for k, _ in COAG + [f for _, fields in GROUPS.values() for f in fields]:
+            self.assertIn('참고범위', reference_caption(k))
+        self.assertIn('150 ~ 400', reference_caption('fib'))
+        self.assertIn('고정 범위 미설정', reference_caption('troponin'))
+        tree = ast.parse((ROOT / 'app.py').read_text())
+        wanted = {'LAB_REF_ADULT','LAB_REF_PEDS','LAB_UNITS','LAB_DISPLAY_EXTRA','lab_ref','lab_reference_caption'}
+        nodes = [n for n in tree.body if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in wanted for t in n.targets)) or (isinstance(n, ast.FunctionDef) and n.name in wanted)]
+        env = {}
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),'reference-only','exec'),env)
+        f=env['lab_reference_caption']
+        self.assertIn('8.8 ~ 10.8',f('Ca',True,12))
+        self.assertIn('8.6 ~ 10.2',f('Ca',False,40))
+        self.assertIn('mg/L',f('CRP',True,12))
+        self.assertIn('< 5.5',f('K',True,12))
+        self.assertIn('보류',f('Ca',True,.1))
+        self.assertIn('보류',f('Ca',False,None))
+
     def test_report_path_reproduction(self):
         from types import SimpleNamespace
         from clinical_integration import assess_patient, severity_of, persistent_safety_lock
