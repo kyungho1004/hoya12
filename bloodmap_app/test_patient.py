@@ -24,9 +24,15 @@ from hard_clinical_cases import HARD_CASES, HARD_CONTEXT, build_hard
 BLIND_CASES.update(HARD_CASES)
 BLIND_CONTEXT.update(HARD_CONTEXT)
 
+# Additive stress cohort; original hard and boundary catalogues unchanged.
+from stress_clinical_cases import STRESS_CASES, STRESS_CONTEXT, build_stress
+BLIND_CASES.update(STRESS_CASES)
+BLIND_CONTEXT.update(STRESS_CONTEXT)
+
 def authorized(password, secret):
     return isinstance(secret,str) and bool(secret.strip()) and isinstance(password,str) and hmac.compare_digest(password.encode(),secret.encode())
 def fixture(case):
+    if case in STRESS_CASES: return build_stress(case, fixture("TEST096"))
     if case in HARD_CASES: return build_hard(case, fixture("TEST096"))
     if case == 'BLIND-014':
         p = deepcopy(BASE)
@@ -85,7 +91,7 @@ def evaluate_case(p):
     return dict(level=LABELS[severity],severity=severity,notes=notes,renal=r,vital=vital,ISTH=score,toxicity=toxicity(p['drugs'],db,l,r))
 
 def _profile_fields(p, oncology):
-    d={k:str(v) for k,v in p['labs'].items()}
+    d={k:('' if v is None else str(v)) for k,v in p['labs'].items()}
     d.update(age_unit_v2='세',age_unit_saved='세',age_entry_saved=str(p['age']),age_years=p['age'],mode_override=False,labs_auto_mode=True,plt_input_unit_v1='×10³/µL',cur_temp=str(p['temp']),cur_hr=str(p['hr']),p12_phase=p['phase'],p12_day=str(p['day']),p12_same_day=p['same_day'],p_triage_oncology='예' if oncology else '아니오')
     d['age_entry_v2_세']=str(p['age'])
     if 'age_input' in p:
@@ -93,6 +99,7 @@ def _profile_fields(p, oncology):
     for k,v in p['renal'].items(): d['p1_'+k]=v if isinstance(v,(bool,str)) else str(v)
     for k,v in p['vitals'].items(): d['vital_'+k]=v if isinstance(v,(bool,str)) else str(v)
     for k,v in p['symptoms'].items(): d['sym_'+k]=v
+    for k,v in p.get('pain_history',{}).items(): d['pain_history_'+k]=v
     if p['special']:
         d['stx:selected']=['coag','lactate']; d['stx:selected:widget']=['coag','lactate']
         for k,v in p['special'].items(): d['dic:'+k]=v if isinstance(v,(bool,str)) else str(v)
@@ -154,6 +161,8 @@ def render(st,onco,db,label):
             st.caption(f'등록 {len(CASES)+len(BLIND_CASES)}명 | 경계 {len(EXTRA)}명 | 임상 {len(BLIND_CASES)}명')
             if case in BLIND_CONTEXT:
                 for k in ('history','findings','imaging'): st.caption(BLIND_CONTEXT[case][k])
+                if case in STRESS_CASES and st.checkbox('사전 예상 최소 등급 보기', key='__stress_expected'):
+                    st.caption(BLIND_CONTEXT[case]['expected'])
             if st.button('가상환자 자동 불러오기',key='__synthetic_load'):
                 values,drugs=input_values(case,onco,db,label)
                 clear(st)
