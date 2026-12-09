@@ -2043,7 +2043,7 @@ def _aggregate_all_aes(meds, db):
     return result
 # CHEMO
 with t_chemo:
-    st.subheader("항암제(진단 기반)")
+    st.subheader("항암제 (전체 선택 / 진단 관련 정보)")
     with st.expander("항암 치료 시간축 (선택)", expanded=False):
         st.selectbox("치료 단계", ["미확인", "유도", "공고", "강화", "유지", "기타"], key=wkey("p12_phase"))
         st.text_input("치료 Day (프로토콜 기준)", key=wkey("p12_day"))
@@ -2065,23 +2065,17 @@ with t_chemo:
         s = " ".join([str(rec.get(k, "")) for k in keys])
         return (disease_name.lower() in s.lower()) if s else False
 
-    # [PATCH] Only explicit diagnosis mappings drive the default drug list.
+    # P0: diagnosis mappings are informational, never a selection gate.
+    from onco_map import all_drug_options
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
-
-    _dx_context_key = wkey("chemo_dx_context")
-    if st.session_state.get(_dx_context_key) != (group, disease):
-        st.session_state.pop(wkey("chemo_show_all"), None)
-        st.session_state[_dx_context_key] = (group, disease)
-    show_all = st.toggle("전체 보기(추천 외 약물 포함)", value=False, key=wkey("chemo_show_all"))
-    if show_all:
-        pool_keys = sorted(label_map.keys())
-        st.caption("현재: 전체 약물 목록에서 선택 (진단별 관련 약제 목록이 아님)")
+    pool_keys = all_drug_options(DRUG_DB, ONCO)
+    if recommended:
+        st.caption("진단 관련 약제 정보 (추천 처방 아님): " + ", ".join(label_map.get(k, k) for k in recommended))
     else:
-        pool_keys = recommended
-        if not pool_keys:
-            st.warning("현재 암종에 연결된 약제 정보가 없습니다. 치료제가 없다는 뜻은 아닙니다.")
-        else:
-            st.caption("현재: 진단 기반 관련 약제 목록에서 선택")
+        st.caption("진단 관련 약제 매핑 없음 — 전체 목록에서 선택할 수 있습니다.")
+    st.caption("전체 등록 약제 검색/선택 가능 · 진단 및 성인/소아 모드와 무관 · 실제 투여/계획 기록용")
+    if not DRUG_DB:
+        st.error("약제 DB 로딩 실패 또는 비어 있음 — 약제 안전성 평가 제한")
 
     # 4) DB 누락 경고 + 임시 등록
     missing = [k for k in pool_keys if k not in DRUG_DB]
@@ -2096,12 +2090,17 @@ with t_chemo:
     pool_labels = [label_map.get(k, str(k)) for k in pool_keys]
     unique_pairs = sorted(set(zip(pool_labels, pool_keys)), key=lambda x: x[0].lower())
     pool_labels_sorted = [p[0] for p in unique_pairs]
-    # [PATCH] Reset stale selections before widget creation when diagnosis/mode changes.
+    # Keep profile-scoped selections across diagnosis changes; only reconcile unavailable options.
     _drug_widget_key = wkey("drug_pick_manual_v1")
     _drug_context_key = wkey("drug_pick_context")
-    _drug_context = (group, disease, bool(show_all), tuple(pool_labels_sorted))
+    _drug_context = tuple(pool_labels_sorted)
     if st.session_state.get(_drug_context_key) != _drug_context:
-        st.session_state.pop(_drug_widget_key, None)
+        if _drug_widget_key in st.session_state:
+            _old_drugs = list(st.session_state[_drug_widget_key] or [])
+            _kept_drugs = [x for x in _old_drugs if x in pool_labels_sorted]
+            if len(_kept_drugs) != len(_old_drugs):
+                st.warning("일부 기존 약제 항목을 현재 목록에서 찾을 수 없습니다. 실제 투여 약제를 다시 확인하세요.")
+            st.session_state[_drug_widget_key] = _kept_drugs
         st.session_state[_drug_context_key] = _drug_context
     # All medication selections are explicit; diagnosis mappings are lookup options only.
     if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
@@ -2111,6 +2110,9 @@ with t_chemo:
     label_to_key = {lbl: key for lbl, key in unique_pairs}
     picked_keys = [label_to_key[lbl] for lbl in picked_labels if lbl in label_to_key]
     st.session_state["chemo_keys"] = picked_keys
+    _outside_mapping = [k for k in picked_keys if k not in recommended]
+    if _outside_mapping and group and disease:
+        st.info("진단 관련 목록 외 선택: " + ", ".join(label_map.get(k, k) for k in _outside_mapping) + " — 실제 투여/계획 및 프로토콜 확인. 목록 외 선택 자체는 오류나 금기가 아닙니다.")
     if not picked_keys:
         st.caption("선택된 항암제가 없습니다.")
 

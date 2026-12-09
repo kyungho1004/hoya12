@@ -67,6 +67,24 @@ class UIRegression(unittest.TestCase):
             self.assertIn(reason, report)
         self.assertNotRegex(report, r'(?m)^- 판정: [^\n]*LEVEL [23]')
 
+    def test_all_drugs_and_diagnosis_change(self):
+        self.select('onco_group_manual_v1', '혈액암')
+        self.run_app()
+        self.select('onco_disease_manual_v1', 'AML')
+        self.run_app()
+        from drug_db import ensure_onco_drug_db, display_label
+        db = {}; ensure_onco_drug_db(db)
+        atra = display_label('ATRA', db)
+        ato = display_label('Arsenic Trioxide', db)
+        picker = self.widget('multiselect', 'drug_pick_manual_v1')
+        self.assertIn(atra, picker.options)
+        self.assertIn(ato, picker.options)
+        picker.set_value([atra, ato]); self.run_app()
+        self.select('onco_disease_manual_v1', 'APL'); self.run_app()
+        self.assertEqual(self.widget('multiselect', 'drug_pick_manual_v1').value, [atra, ato])
+        self.assertIn('ATRA', self.report())
+        self.assertIn('Arsenic Trioxide', self.report())
+
     def test_normal_adult(self):
         self.adult()
         self.independent_level(0)
@@ -109,6 +127,35 @@ class UIRegression(unittest.TestCase):
         self.run_app()
         self.assertEqual(self.at.session_state['key'], profile)
 
+    def inflammation_control(self):
+        # Resolve the actual rendered control, not a guessed patient-key format.
+        matches = []
+        for kind in ('toggle', 'checkbox', 'multiselect'):
+            for w in getattr(self.at, kind):
+                label = str(w.label).lower()
+                key = str(w.key).lower()
+                if kind == 'multiselect':
+                    opts = [o for o in w.options if any(t in str(o).lower() for t in ('inflammation', '염증'))]
+                    if len(opts) == 1 and ('stx' in key or '특수' in label):
+                        matches.append((w, opts[0]))
+                elif ('stx' in key or 'tog_' in key) and any(t in label + ' ' + key for t in ('inflammation', '염증')):
+                    matches.append((w, True))
+        inventory = [(k, str(w.key), str(w.label)) for k in ('toggle', 'checkbox', 'multiselect', 'text_input') for w in getattr(self.at, k)]
+        self.assertEqual(len(matches), 1, f'Inflammation control: {len(matches)} matches; widgets={inventory}; warnings={[str(e.value) for e in self.at.warning]}; errors={[str(e.value) for e in self.at.error]}')
+        return matches[0]
+
+    def pct_widget(self):
+        matches = [w for w in self.at.text_input if 'pct' in str(w.key).lower() or 'procalcitonin' in str(w.label).lower() or '프로칼시토닌' in str(w.label)]
+        self.assertEqual(len(matches), 1, f'PCT input: {len(matches)} matches; inputs={[(str(w.key), str(w.label)) for w in self.at.text_input]}')
+        return matches[0]
+
+    def enable_inflammation(self, check_clean=False):
+        w, option = self.inflammation_control()
+        if check_clean:
+            self.assertFalse(w.value if option is True else option in w.value)
+        w.set_value(True if option is True else list(dict.fromkeys([*w.value, option])))
+        self.run_app()
+
     def test_patient_isolation(self):
         # Synthetic identities only; exercise actual sidebar switching in one session.
         self.switch_profile('QA_ISO_A#7311')
@@ -117,22 +164,19 @@ class UIRegression(unittest.TestCase):
         self.text('cur_temp', 39.5)
         self.text('p1_weight', 25)
         self.widget('checkbox', 'vital_fever_history').set_value(True)
-        self.widget('toggle', 'stx_v2_inflammation_enabled').set_value(True)
-        self.run_app()
-        self.text('stx_v2_pct', 12.5)
+        self.enable_inflammation()
+        self.pct_widget().set_value('12.5')
         self.run_app()
         a = self.report()
         self.assertRegex(a, r'(?m)^- 판정: [^\n]*LEVEL 3')
         self.assertRegex(a, r'(?m)^- ANC \(절대호중구\): 50(?:\.0)? ')
-        self.assertIn('Procalcitonin (ng/mL): 12.5', a)
+        self.assertRegex(a, r'(?im)(?:Procalcitonin|PCT|프로칼시토닌)[^\n]*12\.5')
         self.switch_profile('QA_ISO_B#7312')
         for suffix in ('ANC', 'cur_temp', 'vital_spo2', 'p1_weight'):
             self.assertIn(self.widget('text_input', suffix).value, ('', None), suffix)
         self.assertFalse(self.widget('checkbox', 'vital_fever_history').value)
-        self.assertFalse(self.widget('toggle', 'stx_v2_inflammation_enabled').value)
-        self.widget('toggle', 'stx_v2_inflammation_enabled').set_value(True)
-        self.run_app()
-        self.assertIn(self.widget('text_input', 'stx_v2_pct').value, ('', None))
+        self.enable_inflammation(check_clean=True)
+        self.assertIn(self.pct_widget().value, ('', None))
         self.adult()
         self.text('ANC', 3500)
         self.run_app()
@@ -142,6 +186,7 @@ class UIRegression(unittest.TestCase):
         self.assertRegex(b, r'(?m)^- ANC \(절대호중구\): 3500(?:\.0)? ')
         for stale in ('SpO₂(%): 85', 'AVPU: V', 'Procalcitonin (ng/mL): 12.5', '발열성 호중구감소증', '최근 24시간 38℃ 이상 발열: 있음'):
             self.assertNotIn(stale, b)
+        self.assertNotRegex(b, r'(?im)(?:Procalcitonin|PCT|프로칼시토닌)[^\n]*12\.5')
         for profile in ('QA_ISO_A#7311', 'QA_ISO_B#7312'):
             self.assertNotIn(profile, b)
 

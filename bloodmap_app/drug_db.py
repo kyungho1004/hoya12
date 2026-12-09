@@ -1315,3 +1315,17 @@ def ensure_onco_drug_db(db):
     for key, checks in _EXTRA_MONITORS.items():
         if key in db and not db[key].get("monitor"): db[key]["monitor"] = checks[:]
     return db
+
+
+# P0: retain all existing keys; propagate ATRA/ATO safety monitors to exact legacy mirrors.
+_ensure_before_flex = ensure_onco_drug_db
+def ensure_onco_drug_db(db):
+    _ensure_before_flex(db)
+    for canonical in ("ATRA", "Arsenic Trioxide"):
+        source = db.get(canonical, {})
+        if not source.get("ae") or not source.get("monitor"):
+            continue
+        for key, rec in db.items():
+            if isinstance(rec, dict) and rec.get("moa") == source.get("moa") and rec.get("ae") == source.get("ae"):
+                rec["monitor"] = list(dict.fromkeys(list(rec.get("monitor") or []) + source["monitor"]))
+    return db
