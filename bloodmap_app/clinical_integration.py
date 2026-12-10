@@ -144,7 +144,7 @@ def critical_electrolytes(labs, aki=None, tls=False, age=None):
     bands = {
         'Ca': (7.0, 8.8 if child else 8.6, 10.8 if child else 10.2, 12.5, 'mg/dL', '총칼슘', '알부민·이온화 칼슘'),
         'Mg': (1.2, 1.7, 2.4, 4.8, 'mg/dL', '마그네슘', '신기능·심전도'),
-        'P': (1.0, 4.0 if child else 2.5, 6.5 if child else 4.5, 10.0, 'mg/dL', '인', '연령별 참고범위·신기능·칼슘'),
+        'P': (1.0, 4.0 if child else 2.5, 6.5 if child else 4.5, 10.0, 'mg/dL', '인', '신기능·칼슘'),
         'Cl': (80, 98, 107, 120, 'mmol/L', '염소', '나트륨·수분 상태·산염기'),
         'HCO3': (10, 22, 29, 40, 'mmol/L', '중탄산염', '혈액가스·pH·pCO2·검체 종류'),
     }
@@ -291,9 +291,14 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     if ica is not None and ca is not None and ica * 4.0078 > ca:
         severity = max(severity, 2)
         reasons.append('Ca/iCa 조합 재확인 필요: 환산 이온화 칼슘이 총칼슘을 초과합니다. 동일 검체·채혈 시점·단위 확인 및 즉시 의료진 평가; 자동 단위 보정 금지, 기존 응급 경보 유지.')
-    missing = [k for k in ('K','Na','iCa','Hb','ANC','PLT','Glu') if labs.get(k) is None]
+    # Optional paired tests are not prerequisites for independent screening.
+    if ca is not None and ica is not None and 1.12 <= ica <= 1.32 and (ca <= 7 or ca >= 12.5):
+        reasons.append('Ca/iCa 해석 불일치: 총칼슘 현저 이상과 iCa 간이 범위 내 소견 동반; 동일 검체·시점·단위·pH·알부민 확인. 기존 응급 경보 유지.')
+    missing = [k for k in ('K','Na','Hb','ANC','PLT','Glu') if labs.get(k) is None]
     if missing:
         reasons.append('핵심 검사 미평가/미확인: '+', '.join(missing)+' — 정상 여부 확정 불가')
+    if ca is not None and (ca <= 7 or ca >= 12.5) and ica is None:
+        reasons.append('iCa 미평가: 총칼슘 독립 평가 유지; 필요 시 의료진이 추가 검사 결정.')
     for k in ('Alb','T.P','Hb','Cr'):
         if labs.get(k) == 0:
             severity = max(severity, 1)
@@ -567,6 +572,7 @@ CLINICAL_POLICY_VERSION = "P0-INTEGRATION-20261210-R2"
 
 def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weights, _trace=None):
     from emergency_engine import sanitize_labs, number as _try_float
+    symptoms = dict(symptoms or {})
     labs, input_errors = sanitize_labs(labs)
     if _trace is not None:
         _trace["sanitized K"] = labs.get("K")

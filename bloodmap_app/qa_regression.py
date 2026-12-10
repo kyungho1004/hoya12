@@ -13,6 +13,45 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'acid_base anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_partial_input_independent(self):
+        from clinical_integration import assess_patient, severity_of
+        from types import SimpleNamespace
+        def run(labs, symptoms=None, state=None, temp=None):
+            return assess_patient(labs,temp,None,symptoms,st=SimpleNamespace(session_state={'age_years':35, **(state or {})}),wkey=lambda k:k,get_weights=lambda:{})
+        cases = [({},0), ({'Ca':6.5},2), ({'Ca':15},2), ({'K':6.5},3),
+                 ({'Na':110},3), ({'Cr':1.3},1), ({'ANC':100},2),
+                 ({'Hb':6},2), ({'HCO3':5},2), ({'iCa':0.8},2), ({'Ca':9},0)]
+        for labs, expected in cases:
+            with self.subTest(labs=labs):
+                level, notes, _ = run(labs)
+                self.assertEqual(severity_of(level),expected)
+                self.assertFalse(any('통합 평가 오류' in n or '독립 안전 평가 오류' in n or n.startswith('평가 오류:') for n in notes))
+        level, notes, _ = run({'Ca':6.5,'iCa':1.3,'Alb':3.7})
+        self.assertEqual(severity_of(level),2)
+        self.assertTrue(any('Ca/iCa 해석 불일치' in n for n in notes))
+        self.assertTrue(any('iCa 미평가: 총칼슘 독립 평가 유지' in n for n in run({'Ca':6.5})[1]))
+        self.assertFalse(any('iCa 미평가:' in n for n in run({'Ca':9})[1]))
+        self.assertGreaterEqual(severity_of(run({}, {'pain_score':7})[0]),2)
+        self.assertGreaterEqual(severity_of(run({'ANC':100},temp=38)[0]),2)
+        self.assertGreaterEqual(severity_of(run({},state={'vital_spo2':85})[0]),3)
+        self.assertTrue(any('AKI 미평가' in n for n in run({'Cr':1.3})[1]))
+
+    def test_p1_summary_and_trends(self):
+        from patient_summary import summarize
+        from lab_trend import compare_records
+        import pandas as pd
+        g = summarize({'K':4.6,'Na':134,'LDH':None}, {'LDH':'bad'}, ['K','Na','LDH','Hb'],
+                      lambda k,v: '간이 범위 내 — 정상 확정 아님' if k=='K' else '⬇️ 간이 기준보다 낮음')
+        self.assertEqual(g, {'범위 내':['K'],'확인 필요':['Na'],'판정 보류':['LDH'],'미입력':['Hb']})
+        df = pd.DataFrame({'ts':['2026-12-03','2026-12-01','2026-12-02','2026-12-04'], 'K':[5,4,4.5,float('inf')]})
+        before = df.copy(deep=True)
+        r = compare_records(df,['K'],'ts')
+        self.assertEqual(r[0]['변화량'],0.5)
+        self.assertEqual(r[0]['기록 간격(시간)'],24)
+        pd.testing.assert_frame_equal(df,before)
+        self.assertEqual(compare_records(pd.DataFrame({'ts':[0,1],'K':[4,5]}),['K'],'ts'),[])
+        self.assertEqual(compare_records(pd.DataFrame({'ts':['2026-12-01']*2,'K':[4,5]}),['K'],'ts'),[])
+
     def test_acid_base_additive(self):
         from acid_base import evaluate
         from special_tests import acid_base_result, risk_screen
