@@ -510,6 +510,24 @@ class Regression(unittest.TestCase):
         self.assertAlmostEqual(r['BSA_m2'],math.sqrt(32*138/3600))
         self.assertAlmostEqual(r['urine_ml_kg_h'],80/32/24)
 
+    def test_action_priority_phase2(self):
+        from safety_precision import action_priority, symptom_summary, crp_held_text
+        from clinical_integration import LABELS
+        raw = ['통증 안전 경보: 지속 또는 악화되는 통증: 오늘 중 치료팀 상담·재평가', '복통: 치료팀에 신속히 문의; 위치 확인', '자가 교정 금지', '이전 평가 기록: 오늘 중 치료팀 상담·재평가']
+        self.assertEqual(action_priority(LABELS[1], raw), raw)
+        out = action_priority(LABELS[2], raw)
+        self.assertIn('즉시', out[0]); self.assertNotIn('오늘 중', out[1]); self.assertIn('복통', out[2]); self.assertIn(raw[2], out); self.assertIn(raw[3], out)
+        self.assertEqual(action_priority(LABELS[2], out), out)
+        self.assertIn('119', action_priority(LABELS[3], raw)[0])
+        self.assertEqual(symptom_summary([],5,'복부'),'복통 (통증 문진)')
+        self.assertEqual(symptom_summary(['복통'],5,'복부'),'복통')
+        self.assertNotIn('복통',symptom_summary([],0,'복부'))
+        self.assertNotIn('복통',symptom_summary([],None,'복부'))
+        self.assertIn('2.1',crp_held_text('2.1','미확인'))
+        self.assertIn('0',crp_held_text('0','미확인'))
+        self.assertIsNone(crp_held_text('2.1','mg/dL'))
+        self.assertIsNone(crp_held_text('bad','미확인'))
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
