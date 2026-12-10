@@ -3223,6 +3223,13 @@ with t_report:
         st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
     if is_peds:
         diets = [d.replace("기름진/튀김/술 피하기", "기름진 음식/튀김 피하기").replace("딱딱/자극 음식·술 피하고", "딱딱하거나 자극적인 음식 피하고") for d in (diets or [])]
+    # P1: display only, using the same validated labs and reference status.
+    from patient_summary import summarize as _patient_summary, render as _render_patient_summary
+    _summary_names = list(LAB_UNITS)
+    _summary_raw = {k: st.session_state.get(wkey(k)) for k in _summary_names}
+    _summary_groups = _patient_summary(labs, _summary_raw, _summary_names,
+        lambda k, v: lab_display_status(k, v, use_peds, reference_age))
+    _render_patient_summary(st, _summary_groups, severity_of(level))
     col_report, col_side = st.columns([2, 1])
 
     # ---------- 오른쪽: 기록/그래프/내보내기 ----------

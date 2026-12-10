@@ -13,6 +13,22 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'acid_base anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_p1_summary_and_trends(self):
+        from patient_summary import summarize
+        from lab_trend import compare_records
+        import pandas as pd
+        g = summarize({'K':4.6,'Na':134,'LDH':None}, {'LDH':'bad'}, ['K','Na','LDH','Hb'],
+                      lambda k,v: '간이 범위 내 — 정상 확정 아님' if k=='K' else '⬇️ 간이 기준보다 낮음')
+        self.assertEqual(g, {'범위 내':['K'],'확인 필요':['Na'],'판정 보류':['LDH'],'미입력':['Hb']})
+        df = pd.DataFrame({'ts':['2026-12-03','2026-12-01','2026-12-02','2026-12-04'], 'K':[5,4,4.5,float('inf')]})
+        before = df.copy(deep=True)
+        r = compare_records(df,['K'],'ts')
+        self.assertEqual(r[0]['변화량'],0.5)
+        self.assertEqual(r[0]['기록 간격(시간)'],24)
+        pd.testing.assert_frame_equal(df,before)
+        self.assertEqual(compare_records(pd.DataFrame({'ts':[0,1],'K':[4,5]}),['K'],'ts'),[])
+        self.assertEqual(compare_records(pd.DataFrame({'ts':['2026-12-01']*2,'K':[4,5]}),['K'],'ts'),[])
+
     def test_acid_base_additive(self):
         from acid_base import evaluate
         from special_tests import acid_base_result, risk_screen
