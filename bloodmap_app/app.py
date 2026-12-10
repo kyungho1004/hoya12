@@ -573,7 +573,7 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
         level = LABELS[max(3, severity_of(level))]
         reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
     from safety_precision import action_priority
-    return level, action_priority(level, reasons), contrib
+    return level, action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1"))), contrib
 
 
 # PATCH: one Secrets-backed administrator session; clinical alarms remain public.
@@ -1056,13 +1056,15 @@ st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
 # Pain controls are rendered at the top of each tab, before other inputs.
 with t_home:
     st.caption("환자 상태 평가 · Pain UI v4")
+    from safety_precision import LOCATION_OPTIONS
+    st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
     _render_pain_score(_pain_key)
     with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
         _render_pain_history()
 
 with t_vitals:
     st.subheader("활력징후")
-    st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 119 신고가 우선입니다.")
+    st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
     _render_pain_score(_pain_mirror_key)
     st.caption("상세 문진은 홈에서 입력하세요. 아래는 동일 환자의 기록입니다.")
     st.write(_pain_history_summary())
@@ -1250,7 +1252,7 @@ with t_home:
     else:
         from clinical_integration import plain_reasons
         from safety_precision import action_priority
-        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp))
+        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp), st.session_state.get(wkey("patient_location_v1")), show_low=True)
         _home_message = "현재 상태: " + level_tmp
         if level_tmp.startswith(("🚨", "🟧")):
             (st.error if level_tmp.startswith("🚨") else st.warning)(_home_message)
@@ -3094,6 +3096,8 @@ def _build_hospital_summary(triage):
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
+    from safety_precision import action_priority
+    triage_reasons = action_priority(triage_level, triage_reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True)
     risk_line = " · ".join(dict.fromkeys(r for r in triage_reasons if not r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"))) or "입력 정보에 따른 제한적 평가"
     if any(r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):") for r in triage_reasons):
         risk_line += " · 이전 경보 상세는 전체 보고서 참조 (잠금 유지)"
@@ -3129,7 +3133,7 @@ def _build_hospital_summary(triage):
     _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
     timeline_line = "; ".join(treatment_timeline()) or "미확인"
-    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + f"나이:{_age_text} | 모드:{_mode} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + f"나이:{_age_text} | 모드:{_mode} | 환자 위치:{st.session_state.get(wkey('patient_location_v1'), '미확인')} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -3238,8 +3242,12 @@ with t_report:
     render_safety_lock_release("report")
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
-    if _critical_report:
-        st.error("즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
+    from safety_precision import location_action, action_priority
+    reasons = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True)
+    if severity_of(level) >= 2:
+        st.error(location_action(level, st.session_state.get(wkey("patient_location_v1"))) + " 보고서 작성이나 식이 조절로 지체하지 마세요.")
+    elif severity_of(level) == 1:
+        st.warning(location_action(level, st.session_state.get(wkey("patient_location_v1"))))
     if _unsafe_swallow:
         st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
     if is_peds:
@@ -3480,13 +3488,14 @@ with t_report:
         _pain = st.session_state.get(wkey("sym_pain_score"))
         lines.append("- 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력"))
         lines.append("- 통증 상세: " + _pain_history_summary())
-        if _critical_report:
-            lines.append("- 즉시 119 또는 의료기관 내 소생 평가. 보고서 작성이나 식이 조절로 지체하지 마세요.")
+        lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1"), "미확인"))
+        if severity_of(level) >= 2:
+            lines.append("- 보고서 작성이나 식이 조절로 응급 평가를 지체하지 마세요.")
         if _unsafe_swallow:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
         from clinical_integration import plain_reasons
         from safety_precision import action_priority
-        for reason in action_priority(level, plain_reasons(reasons)):
+        for reason in action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True):
             lines.append(f"- {reason}")
         lines.append("\n### 의료진용 상세 평가")
         for reason in dict.fromkeys(reasons):
