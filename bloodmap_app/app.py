@@ -572,7 +572,8 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     except Exception:
         level = LABELS[max(3, severity_of(level))]
         reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
-    return level, reasons, contrib
+    from safety_precision import action_priority
+    return level, action_priority(level, reasons), contrib
 
 
 # PATCH: one Secrets-backed administrator session; clinical alarms remain public.
@@ -1248,7 +1249,8 @@ with t_home:
         st.caption("혈액검사 또는 활력징후를 입력하거나 증상을 선택하세요. 현재 정보만으로 정상 여부나 응급 위험도를 판단할 수 없습니다.")
     else:
         from clinical_integration import plain_reasons
-        _home_display = plain_reasons(reasons_tmp)
+        from safety_precision import action_priority
+        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp))
         _home_message = "현재 상태: " + level_tmp
         if level_tmp.startswith(("🚨", "🟧")):
             (st.error if level_tmp.startswith("🚨") else st.warning)(_home_message)
@@ -1871,6 +1873,10 @@ with t_labs:
                     msg = "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."
                 else:
                     msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
+                    if abbr == "CRP":
+                        from safety_precision import crp_held_text
+                        held = crp_held_text(val, crp_unit)
+                        if held: msg = "CRP: " + held
                 input_errors.append(msg)
                 st.warning(msg)
             if str(val).strip():
@@ -3063,7 +3069,8 @@ def _build_hospital_summary(triage):
         "sym_swallowing_difficulty",
     ]
     sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상", '복통', '오른쪽 아랫배 통증', '심하거나 빠르게 악화되는 복통', '복부팽만', '설사', '배변과 방귀가 모두 멈춤', '초록색 담즙성 구토', '오한', '새로 발생한 경련', '갑작스러운 한쪽 팔다리 힘 빠짐', '삼키기 어려움']
-    sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "선택된 증상 없음 (미확인 포함)"
+    from safety_precision import symptom_summary, crp_held_text
+    sym_line = symptom_summary([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)], st.session_state.get(wkey("sym_pain_score")), st.session_state.get(wkey("pain_history_location")))
     _pain = st.session_state.get(wkey("sym_pain_score"))
     sym_line += "; 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력")
     sym_line += "; 통증 상세: " + _pain_history_summary()
@@ -3078,6 +3085,11 @@ def _build_hospital_summary(triage):
             unit = LAB_UNITS.get(k, "")
             lab_parts.append(f"{k}:{v}{unit}")
         elif str(st.session_state.get(wkey(k), "") or "").strip():
+            if k == "CRP":
+                held = crp_held_text(st.session_state.get(wkey(k)), st.session_state.get(wkey("crp_input_unit_v1")))
+                if held:
+                    lab_parts.append(f"CRP:{held}")
+                    continue
             lab_parts.append(f"{k}:혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다." if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
@@ -3473,7 +3485,8 @@ with t_report:
         if _unsafe_swallow:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
         from clinical_integration import plain_reasons
-        for reason in plain_reasons(reasons):
+        from safety_precision import action_priority
+        for reason in action_priority(level, plain_reasons(reasons)):
             lines.append(f"- {reason}")
         lines.append("\n### 의료진용 상세 평가")
         for reason in dict.fromkeys(reasons):
@@ -3569,7 +3582,11 @@ with t_report:
                 if v not in (None, ""):
                     lab_lines.append(f"- {abbr} ({kor}): {v}{unit} | {lab_reference_caption(abbr, use_peds, reference_age)} | {lab_display_status(abbr, v, use_peds, reference_age)}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
-                    if abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
+                    from safety_precision import crp_held_text
+                    held = crp_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey("crp_input_unit_v1"))) if abbr == "CRP" else None
+                    if held:
+                        lab_lines.append(f"- {abbr} ({kor}): {held}")
+                    elif abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
                         lab_lines.append(f"- {abbr} ({kor}): 혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다.")
                     else:
                         lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 정량적 판정 보류" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
