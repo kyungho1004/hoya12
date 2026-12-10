@@ -13,6 +13,27 @@ ROOT = Path(__file__).resolve().parent
 REQUIRED = 'acid_base anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_precision_release_and_history(self):
+        from safety_precision import verify_release, capture_episode
+        import shutil
+        self.assertTrue(verify_release(ROOT)['ok'])
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+            for name in verify_release(ROOT)['modules']:
+                shutil.copy(ROOT / name, target / name)
+            shutil.copy(ROOT / 'clinical_release.json', target)
+            self.assertTrue(verify_release(target)['ok'])
+            (target / 'clinical_integration.py').write_text('# stale')
+            self.assertFalse(verify_release(target)['ok'])
+        record = {}
+        capture_episode(record, 2, {'Ca':6.5,'AST':120}, ['warning'])
+        capture_episode(record, 2, {'Ca':6.5,'AST':120}, ['warning'])
+        self.assertEqual(len(record['episodes']),1)
+        capture_episode(record, 2, {'Ca':6.5}, ['warning'])
+        self.assertEqual(len(record['episodes']),2)
+        self.assertIsNone(record['episodes'][0]['specimen_time'])
+        self.assertNotIn('AST',record['episodes'][-1]['labs'])
+
     def test_partial_input_independent(self):
         from clinical_integration import assess_patient, severity_of
         from types import SimpleNamespace

@@ -156,6 +156,8 @@ def critical_electrolytes(labs, aki=None, tls=False, age=None):
         if key in ('Ca', 'P') and not (child or adult):
             lo, hi = (8.6, 10.8) if key == 'Ca' else (2.5, 6.5)
             notes.append(f'{label}: 연령별 참고범위 미확인; 정상 여부 확정 불가')
+        if key == 'P' and not (child or adult) and 4.5 < value < high:
+            notes.append(f'인 {value:g} mg/dL: 성인 기준 상승 가능; 연령·신기능·칼슘 및 채혈 시점 확인. 단독 TLS 확진 불가.')
         if value <= low or value >= high:
             severity = max(severity, 2)
             notes.append(f'{label} 현저 이상 {key} {value:g} {unit}: 즉시 응급 평가 및 재검; {context} 확인; 자가 교정 금지')
@@ -688,6 +690,9 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     clean, errors = sanitize_labs(labs)
     prior = int(record.get("severity", 0))
     if current >= 2:
+        # Store bounded snapshots separately from current labs; never feed history into assessment.
+        from safety_precision import capture_episode
+        capture_episode(record, current, clean, reasons)
         record["severity"] = max(prior, current)
         record["required_labs"] = sorted(set(record.get("required_labs", [])) | {k for k,v in clean.items() if v is not None})
         if current >= prior:
@@ -706,6 +711,7 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
         and score is not None and 0 <= score <= 10 and score == int(score)
         and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
+    record["missing_recheck_labs"] = sorted(k for k in record.get("required_labs", []) if clean.get(k) is None)
     state[key] = record
     locked = record["severity"]
     lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
@@ -726,7 +732,8 @@ def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
     audit_key = wkey("persistent_safety_lock_audit_v1")
     audit = list(state.get(audit_key, []))
     audit.append({"released": datetime.now(timezone.utc).isoformat(), "started": record.get("started"),
-                  "severity": record["severity"], "reason": reason.strip()[:500]})
+                  "severity": record["severity"], "reason": reason.strip()[:500],
+                  "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", [])})
     state[audit_key] = audit[-100:]
     state.pop(key, None)
     return True
