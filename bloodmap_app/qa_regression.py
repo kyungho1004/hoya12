@@ -10,9 +10,29 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 ROOT = Path(__file__).resolve().parent
-REQUIRED = 'anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
+REQUIRED = 'acid_base anthropometric_guard app alerts antipyretic_guard bloodmap_vital_p0 branding care_log_ui clinical_integration core_utils drug_db emergency_engine graph_io guards_smoke lab_diet onco_map pages_peds peds_guide qa_precheck renal_guard special_tests ui_results'.split()
 
 class Regression(unittest.TestCase):
+    def test_acid_base_additive(self):
+        from acid_base import evaluate
+        from special_tests import acid_base_result, risk_screen
+        labs = dict(Na=140, Cl=104, HCO3=10, Alb=2)
+        gas = dict(gas_type='동맥', gas_ph=7.30, pco2=21, gas_hco3=10)
+        level, notes, alerts = evaluate(labs, gas, age=35, confirmed=True)
+        self.assertEqual(level, 2)
+        self.assertTrue(any('31.00' in n for n in notes))
+        self.assertTrue(any('21.0–25.0' in n for n in notes))
+        self.assertTrue(any('Delta ratio' in n for n in notes))
+        self.assertFalse(any('31.00' in n for n in evaluate(labs,gas,age=35)[1]))
+        self.assertFalse(any('31.00' in n for n in evaluate(labs,gas,age=12,confirmed=True)[1]))
+        self.assertEqual(evaluate({}, {'gas_ph':7.05})[0],3)
+        self.assertEqual(evaluate({'HCO3':5}, {})[0],2)
+        state={'key':'A','A:stx_v2_blood_gas_enabled':False,'A:stx_v2_gas_ph':7.05}
+        self.assertEqual(risk_screen(state,{})[0],0)
+        state['A:stx_v2_blood_gas_enabled']=True
+        self.assertEqual(risk_screen(state,{})[0],3)
+        self.assertEqual(acid_base_result({'key':'B', **{k:v for k,v in state.items() if k!='key'}}, {})[0],0)
+
     def test_urine_grade_selection(self):
         from special_tests import (URINE_GRADE_FIELDS, URINE_GRADE_OPTIONS, urine_grade_options,
                                    urine_grade_label, special_tests_ui, report_parts)

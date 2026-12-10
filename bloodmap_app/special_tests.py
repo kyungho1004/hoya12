@@ -80,6 +80,17 @@ def value_note(k, n):
     return '간이 선별범위 내 — 검사실 기준 확인; 정상 확정 아님' if hi is not None else '하한 선별 이상 없음 — 상한 및 검사실 기준 확인'
 
 
+def acid_base_result(state, labs):
+    from acid_base import evaluate
+    from renal_guard import confirmed_age
+    raw = all_inputs(state)
+    gas = {k: v[1] for k,v in raw.items() if k in ('gas_type','gas_ph','pco2','gas_hco3')}
+    prefix = str(state.get('key','guest#PIN')) + ':'
+    age = confirmed_age(state, lambda k: prefix+k)
+    confirmed = bool(state.get(_key(state,'blood_gas_enabled')) and state.get(_key(state,'acid_same_sample')))
+    return evaluate(labs, gas, age=age, confirmed=confirmed)
+
+
 def risk_screen(state, labs):
     raw = all_inputs(state)
     n = lambda k: number(raw.get(k, ('',None))[1])
@@ -104,7 +115,8 @@ def risk_screen(state, labs):
     if severe_coag: flag(2,'중증 응고 이상 가능: INR/Fibrinogen 원본·출혈 확인 및 즉시 응급 평가; DIC 확진 아님')
     if lc is not None and lc>=4:
         flag(3 if lc>=8 or severe_coag else 2,'고젖산혈증: 즉시 응급 평가 및 재검; 쇼크 확진 아님')
-    return level, notes
+    acid_level, _, acid_alerts = acid_base_result(state, labs)
+    return max(level, acid_level), notes + acid_alerts
 
 
 def interpret(state, labs=None):
@@ -132,6 +144,7 @@ def interpret(state, labs=None):
             if group!='urine' and k not in TEXT_FIELDS and not _valid_value(k, value):
                 lines.append(f'입력 오류: {label} — 숫자 확인'); continue
             lines.append(f'{label}: {value} — '+(value_note(k,number(value))+'; ' if k in BANDS and number(value) is not None else '')+NOTES[k]+" | "+reference_caption(k))
+    lines.extend(acid_base_result(state, labs or {})[1])
     lines.extend(risk_screen(state, labs or {})[1])
     return list(dict.fromkeys(lines))
 
@@ -167,6 +180,8 @@ def special_tests_ui(st=None, ctx=None):
         st.checkbox('비표준 PT 대조값/상한 단위 의료진 확인',key=key('reference_confirm'))
     for group,(title,fields) in GROUPS.items():
         if st.toggle(title,key=key(group+'_enabled')):
+            if group == 'blood_gas':
+                st.checkbox('동일 시점 검사·단위·검체 확인 (산염기 공식 계산)', key=key('acid_same_sample'))
             for k,label in fields:
                 if k in URINE_GRADE_FIELDS:
                     saved = state.get(key(k))
