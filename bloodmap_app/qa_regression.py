@@ -528,6 +528,45 @@ class Regression(unittest.TestCase):
         self.assertIsNone(crp_held_text('2.1','mg/dL'))
         self.assertIsNone(crp_held_text('bad','미확인'))
 
+    def test_reason_priority_phase3a(self):
+        from safety_precision import action_priority
+        from clinical_integration import LABELS, plain_reasons
+        raw = ['CRP: 원본 수치 2.1 (단위 미확인) — 해석 보류; 임상 판정 제외', '핵심 검사 미평가/미확인: Na — 정상 여부 확정 불가', 'SpO₂ <90%: 중증 저산소혈증 위험', '미평가/미확인: 소아 혈압 95백분위 참고치', '현재 독립 평가: LEVEL 3', 'Safety Lock: LEVEL 3 응급 경보 유지', '자가 교정 금지', '이전 평가 기록: SpO₂ <90%']
+        before = raw.copy()
+        out = action_priority(LABELS[3], raw)
+        self.assertEqual(raw, before)
+        self.assertEqual(out[1], raw[2])
+        self.assertEqual(set(out[1:]), set(raw))
+        self.assertEqual(out[-1], raw[-1])
+        self.assertEqual(action_priority(LABELS[3], out), out)
+        self.assertEqual(action_priority(LABELS[3], plain_reasons(out))[1], raw[2])
+        self.assertEqual(action_priority(LABELS[1], raw), raw)
+        self.assertIn('자가 교정 금지', out)
+
+    def test_location_action_phase3b(self):
+        from safety_precision import action_priority, location_action, LOCATION_OPTIONS
+        from clinical_integration import LABELS
+        unknown, outside, inside = LOCATION_OPTIONS
+        self.assertIn('지금 바로 응급실', location_action(LABELS[2], outside))
+        self.assertIn('필요시 응급실', location_action(LABELS[1], outside))
+        self.assertIn('즉시 119', location_action(LABELS[3], outside))
+        self.assertNotIn('119', location_action(LABELS[3], inside))
+        self.assertIn('의료진', location_action(LABELS[2], inside))
+        self.assertIn('병원 밖', location_action(LABELS[2], unknown))
+        self.assertEqual(location_action(LABELS[3], None), location_action(LABELS[3], unknown))
+        raw = ['CRP: 원본 수치 2.1', 'SpO₂ <90%: 중증 저산소혈증 위험', 'Safety Lock: LEVEL 3 응급 경보 유지', '즉시 의료진 연락 및 응급 평가; 심한 증상 또는 이동 곤란 시 119']
+        for n in (1,2,3):
+            for loc in (*LOCATION_OPTIONS, None):
+                out = action_priority(LABELS[n], raw, loc, show_low=True)
+                self.assertEqual(out[0], '최종 행동 지침: ' + location_action(LABELS[n], loc))
+                self.assertEqual(out, action_priority(LABELS[n], out, loc, show_low=True))
+                self.assertIn(raw[1], out)
+                self.assertIn(raw[2], out)
+                self.assertEqual(sum(r.startswith('최종 행동 지침:') for r in out), 1)
+        old = action_priority(LABELS[3], raw, outside)
+        self.assertIn('의료진을 호출', action_priority(LABELS[3], old, inside)[0])
+        self.assertNotIn('119', action_priority(LABELS[3], old, inside)[0])
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
