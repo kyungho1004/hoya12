@@ -545,6 +545,10 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     try:
         import special_tests as _active_special
         from pathlib import Path as _PolicyPath
+        from safety_precision import verify_release
+        _integrity = verify_release(_PolicyPath(__file__).resolve().parent)
+        if not _integrity["ok"]:
+            raise RuntimeError("release integrity mismatch")
         _expected = "P0-INTEGRATION-20261210-R2"
         _base = _PolicyPath(__file__).resolve().parent
         if (getattr(_ci, "CLINICAL_POLICY_VERSION", None) != _expected
@@ -627,6 +631,11 @@ def render_safety_lock_release(route):
         if not _bloodmap_admin_authenticated():
             st.warning("관리자 로그인이 필요합니다. 아래 관리자 인증 메뉴에서 로그인하세요.")
             return
+        if record.get("episodes"):
+            st.caption("응급 평가 당시 입력 스냅샷 (입력 시각이며 채혈 시각 아님)")
+            st.write(record["episodes"][-1])
+        if record.get("missing_recheck_labs"):
+            st.warning("기존 잠금 재확인 검사: " + ", ".join(record["missing_recheck_labs"]))
         if not record.get("ready"):
             st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
         with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
@@ -1724,7 +1733,7 @@ def lab_display_status(abbr, value, is_peds, age):
     except (TypeError, ValueError, OverflowError):
         return "입력 확인 필요 — 판정 보류"
     if age is None or age < 1:
-        return "연령별 기준 확인 — 판정 보류"
+        return ("참고범위 판정 보류 — 독립 응급 경보 별도 확인" if abbr in ("Ca", "P", "Hb", "AST", "ALT") else "연령별 기준 확인 — 판정 보류")
     if abbr == "LDH" and n < 100:
         return "낮을 가능성 — 단위·검사실 기준 확인"
     rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
@@ -3223,6 +3232,13 @@ with t_report:
         st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
     if is_peds:
         diets = [d.replace("기름진/튀김/술 피하기", "기름진 음식/튀김 피하기").replace("딱딱/자극 음식·술 피하고", "딱딱하거나 자극적인 음식 피하고") for d in (diets or [])]
+    # P1: display only, using the same validated labs and reference status.
+    from patient_summary import summarize as _patient_summary, render as _render_patient_summary
+    _summary_names = list(LAB_UNITS)
+    _summary_raw = {k: st.session_state.get(wkey(k)) for k in _summary_names}
+    _summary_groups = _patient_summary(labs, _summary_raw, _summary_names,
+        lambda k, v: lab_display_status(k, v, use_peds, reference_age))
+    _render_patient_summary(st, _summary_groups, severity_of(level))
     col_report, col_side = st.columns([2, 1])
 
     # ---------- 오른쪽: 기록/그래프/내보내기 ----------
@@ -3948,6 +3964,12 @@ def attach_feedback_sidebar(page_hint: str = "Sidebar") -> None:
     with st.sidebar:
         with st.expander("🔐 관리자 인증"):
             _bloodmap_admin_login()
+        if _bloodmap_admin_authenticated():
+            with st.expander("Clinical Precision 2.0 — 배포 무결성"):
+                from safety_precision import verify_release
+                from pathlib import Path
+                result = verify_release(Path(__file__).resolve().parent)
+                st.write(result)
         st.markdown("### 💬 의견 보내기")
         set_current_tab_hint(page_hint or "Sidebar")
         render_feedback_box(default_category="일반 의견", page_hint=page_hint or "Sidebar")
