@@ -38,7 +38,7 @@ LOCATION_OPTIONS = ('미확인', '자택·병원 외부', '의료기관 내부')
 
 def location_action(level, location=None):
     from clinical_integration import severity_of
-    n = severity_of(level)
+    n = int(level) if type(level) is int and 0 <= level <= 3 else severity_of(level)
     inside = location == LOCATION_OPTIONS[2]
     outside = location == LOCATION_OPTIONS[1]
     if n == 3:
@@ -58,7 +58,7 @@ def location_action(level, location=None):
 def action_priority(level, reasons, location=None, *, show_low=False):
     """Presentation only: preserve raw evidence and all conditional safety advice."""
     from clinical_integration import severity_of
-    n = severity_of(level)
+    n = int(level) if type(level) is int and 0 <= level <= 3 else severity_of(level)
     out = []
     if n >= 2 or (show_low and n == 1):
         out.append('최종 행동 지침: ' + location_action(level, location))

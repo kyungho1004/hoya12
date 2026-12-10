@@ -547,6 +547,10 @@ class Regression(unittest.TestCase):
         from safety_precision import action_priority, location_action, LOCATION_OPTIONS
         from clinical_integration import LABELS
         unknown, outside, inside = LOCATION_OPTIONS
+        for n in range(4):
+            for loc in (*LOCATION_OPTIONS, None):
+                self.assertEqual(location_action(n, loc), location_action(LABELS[n], loc))
+                self.assertEqual(action_priority(n, [], loc, show_low=True), action_priority(LABELS[n], [], loc, show_low=True))
         self.assertIn('지금 바로 응급실', location_action(LABELS[2], outside))
         self.assertIn('필요시 응급실', location_action(LABELS[1], outside))
         self.assertIn('즉시 119', location_action(LABELS[3], outside))
