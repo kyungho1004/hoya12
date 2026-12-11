@@ -573,7 +573,29 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     except Exception:
         level = LABELS[max(3, severity_of(level))]
         reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
-    from safety_precision import action_priority, independent_reason, oncology_action_context
+    # RC2 import diagnostic: log module metadata only, never patient/session data.
+    try:
+        from safety_precision import action_priority, independent_reason, oncology_action_context
+    except ImportError:
+        import sys as _diag_sys
+        import logging as _diag_logging
+        import hashlib as _diag_hash
+        from pathlib import Path as _DiagPath
+        _diag_module = _diag_sys.modules.get("safety_precision")
+        _diag_file = getattr(_diag_module, "__file__", None)
+        _diag_expected = _DiagPath(__file__).resolve().with_name("safety_precision.py")
+        def _diag_digest(path):
+            try:
+                return _diag_hash.sha256(_DiagPath(path).read_bytes()).hexdigest()
+            except (OSError, TypeError, ValueError):
+                return "unavailable"
+        _diag_logging.getLogger("bloodmap.import").exception(
+            "BLOODMAP_IMPORT_DIAG loaded=%r expected=%s loaded_sha=%s expected_sha=%s exports=%s initializing=%s",
+            _diag_file, _diag_expected, _diag_digest(_diag_file), _diag_digest(_diag_expected),
+            {name: callable(getattr(_diag_module, name, None)) for name in
+             ("action_priority", "independent_reason", "oncology_action_context")},
+            getattr(getattr(_diag_module, "__spec__", None), "_initializing", None))
+        raise
     reasons = independent_reason(reasons, independent_level)
     return level, action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)), contrib
 
