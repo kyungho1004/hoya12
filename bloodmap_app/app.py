@@ -536,6 +536,11 @@ def normalize_platelet(raw, unit):
     return n, None
 
 
+# RC16: bind the presentation module to this deployment, not a stale sys.path entry.
+_precision, _precision_path = _load_local_module("safety_precision", ["safety_precision.py"])
+if _precision is None or not callable(getattr(_precision, "display_triage", None)):
+    st.error("RC16 안전 모듈 불일치: 평가를 중단합니다. 응급 증상이 있으면 즉시 의료진에게 연락하세요.")
+    st.stop()
 from safety_precision import display_triage
 
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
