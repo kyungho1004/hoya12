@@ -31,4 +31,16 @@ class ReportQA(unittest.TestCase):
         original=[reason,'현재 독립 평가: LEVEL 0','Safety Lock: LEVEL 2','핵심 검사 미평가/미확인: K']
         self.assertEqual(_report_reasons(original),[prefix+'현저한 혈압 상승',*original[1:]])
         self.assertEqual(original[0],reason)
+    def test_rc10_history_readability(self):
+        prefix = '이전 평가 기록(현재 소견과 다를 수 있음): '
+        bp = '혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)'
+        bt = '체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지'
+        pain = '통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음'
+        severe = 'SpO₂ <90%: 중증 저산소혈증 위험'
+        unknown = '새로운 응급 원인'
+        raw = prefix + ' / '.join([severe,bp,bt,pain,unknown,severe])
+        original = [raw,bp,bt,pain,'Safety Lock: LEVEL 3']
+        self.assertEqual(_report_reasons(original),[prefix+severe+' / '+unknown,*original[1:]])
+        self.assertEqual(original[0],raw)
+        self.assertEqual(_report_reasons([prefix+bp]),[prefix+'기존 경보 기록 보존 — 잠금 유지'])
 if __name__=='__main__': unittest.main()

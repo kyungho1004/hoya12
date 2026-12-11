@@ -3130,8 +3130,14 @@ def _report_reasons(reasons):
     for reason in reasons:
         if reason.startswith(prefix):
             entries = reason[len(prefix):].split(" / ")
-            kept = [x for x in entries if not x.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:", "활력징후 미평가/미확인:")) and x not in (
-                "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요", "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한")]
+            kept = [x for x in entries if not x.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:", "활력징후 미평가/미확인:", "통증 상세 문진 미확인:")) and x not in (
+                "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요", "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+                "혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)",
+                "혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)",
+                "체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지",
+                "통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음",
+                "통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음",
+                "통증 보고: 위치·발생 시간·동반 증상 확인")]
             reason = prefix + (" / ".join(dict.fromkeys(kept)) or "기존 경보 기록 보존 — 잠금 유지")
         if reason not in out:
             out.append(reason)
@@ -3643,7 +3649,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC10 (RC8 응급도 기준 유지 · 잠금 재평가 개선)_")
+        lines.append("_보고서 빌드: RC10.1 (RC10 임상 엔진 유지 · 경보 이력 가독성 개선)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
