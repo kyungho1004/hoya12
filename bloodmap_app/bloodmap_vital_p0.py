@@ -25,8 +25,10 @@ VITAL_FIELDS = (("sbp","수축기 혈압(mmHg)"),("dbp","이완기 혈압(mmHg)"
                 ("spo2","SpO₂(%)"),("rr","호흡수(회/min)"),("crt","CRT(초)"))
 
 def vital_inputs(st, wkey):
-    return {k: st.session_state.get(wkey("vital_"+k)) for k in
+    values = {k: st.session_state.get(wkey("vital_"+k)) for k in
             ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")}
+    values["adult_mode"] = st.session_state.get(wkey("is_peds")) is False
+    return values
 
 def render_vitals(st,wkey):
     fields = (
@@ -208,6 +210,26 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
+    # RC3: conditional adult-mode screening, never impute a confirmed age.
+    # Reuse existing adult severe BP threshold; compound escalation needs review.
+    if age is None and v.get("adult_mode") is True:
+        severe_bp = (s is not None and s >= 180) or (d is not None and d >= 120)
+        high_hr = h is not None and h > 100
+        high_rr = r is not None and r > 20
+        if s is not None and s >= 120:
+            flag(1, "성인 모드 조건부 선별: 수축기 혈압 상승; 연령 확인 및 안정 상태 재측정")
+        if d is not None and d >= 80:
+            flag(1, "성인 모드 조건부 선별: 이완기 혈압 상승; 연령 확인 및 안정 상태 재측정")
+        if severe_bp:
+            flag(2, "성인 모드 조건부 선별: 현저한 혈압 상승(SBP ≥180 또는 DBP ≥120); 즉시 의료진 평가 및 재측정, 급성 장기손상 증상 확인; 고혈압성 응급 확정 아님")
+            if any(symptoms.get(k) for k in ("confusion", "thunderclap", "chest_pain", "dyspnea", "visual_change")) or aki in (2, 3):
+                flag(3, "현저한 혈압 상승과 급성 장기손상 의심 소견: 즉시 응급 평가")
+        if high_hr:
+            flag(1, "성인 모드 조건부 선별: 빈맥 가능(HR >100); 연령 및 안정 상태 확인")
+        if high_rr:
+            flag(1, "성인 모드 조건부 선별: 빈호흡 가능(RR >20); 연령 및 안정 상태 확인")
+        if sum((severe_bp, high_hr, high_rr, c is not None and c > 2)) >= 2:
+            flag(1, "복합 활력징후 이상: 성인 모드 조건부 선별; 반복 측정 및 관류·통증·감염·동반 증상 평가; 조합만으로 응급도 추가 상향하지 않음")
     lc=number(lactate)
     if lc is not None and lc>=4 and (fn or dic or aki in (2,3) or tach or (c is not None and c>=3)): flag(3,"고 Lactate와 동반 위험 소견: 중환자 평가 고려")
     if fn and dic and aki in (2,3): flag(3,"FN·DIC·AKI 동반: 다장기 기능장애 위험")
