@@ -20,10 +20,17 @@ class QA(unittest.TestCase):
   tree=ast.parse(Path('app.py').read_text()); ns={'io':io}
   nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('_qr_payloads','_qr_image_bytes')]
   exec(compile(ast.Module(body=nodes,type_ignores=[]),'app.py','exec'),ns)
-  for text in ('짧은 보고서','응급도 LEVEL 3 — 소아 증상 🚨\n'*300):
-   parts=ns['_qr_payloads'](text)
-   self.assertEqual(''.join(p.split('\n',1)[1] for p in parts) if len(parts)>1 else parts[0],text)
-   for p in parts: self.assertTrue(ns['_qr_image_bytes'](p).startswith(b'\x89PNG'))
+  short='응급도:LEVEL 4 — 응급 평가'
+  long=short+' · 최종 행동 지침: 즉시 응급 평가 · Safety Lock: LEVEL 4 유지 | Labs:K:6.5, Na:110 | Sx:'+('상세 병력; '*500)
+  self.assertEqual(ns['_qr_payloads'](short),[short])
+  parts=ns['_qr_payloads'](long)
+  self.assertEqual(len(parts),1)
+  for marker in (short,'최종 행동 지침:', 'Safety Lock:', '전체 보고서 반드시 확인','K:6.5'):
+   self.assertIn(marker,parts[0])
+  self.assertLessEqual(len(parts[0].encode('utf-8')),1800)
+  self.assertTrue(ns['_qr_image_bytes'](parts[0]).startswith(b'\x89PNG'))
+  self.assertEqual(ns['_qr_payloads']('응급도:'+('가'*1000)),[])
+  self.assertEqual(ns['_qr_payloads']('가'*1000),[])
  def test_report_wiring(self):
   s=Path('app.py').read_text(); self.assertIn('("소아 증상", ped_summary)',s); self.assertIn('"- 소아 증상 및 보호자 관찰: " + _ped_report',s); self.assertIn('width=320',s)
  def test_release(self): self.assertTrue(verify_release('.')['ok'])

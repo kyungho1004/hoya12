@@ -3378,23 +3378,46 @@ def _build_hospital_summary(triage):
     return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
 
 def _qr_payloads(text):
-    """Keep full text; split oversized UTF-8 payload without losing characters."""
-    if len(text.encode('utf-8')) <= 900:
+    """One plain-text QR; preserve the complete source in the existing export."""
+    budget = 1800
+    if len(text.encode('utf-8')) <= budget:
         return [text]
-    chunks, part, size = [], [], 0
-    for char in text:
-        n = len(char.encode('utf-8'))
-        if size + n > 650:
-            chunks.append(''.join(part)); part, size = [], 0
-        part.append(char); size += n
-    if part: chunks.append(''.join(part))
-    return [f'BloodMap {i+1}/{len(chunks)}\n{chunk}' for i,chunk in enumerate(chunks)]
+    notice = "[요약 QR: 일부 상세 정보 생략. 전체 보고서 반드시 확인. 미입력은 정상 아님.]"
+    sections = text.split(" | ")
+    prefix = []
+    if sections[0].startswith("가상환자 테스트"):
+        prefix.append(sections.pop(0))
+    if not sections or not sections[0].startswith("응급도:"):
+        return []  # Never invent a clinical summary from unstructured text.
+    risks = sections.pop(0).split(" · ")
+    required = [risks[0]] + [r for r in risks[1:] if r.startswith(("최종 행동 지침:", "Safety Lock:", "Hard Stop:", "현재 독립 평가:"))]
+    selected = prefix + list(dict.fromkeys(required))
+    def render(items):
+        return "\n".join(items + [notice])
+    if len(render(selected).encode('utf-8')) > budget:
+        return []  # No QR rather than silently dropping mandatory safety text.
+    clinical = [r for r in risks[1:] if r not in required and not r.startswith(("미평가", "핵심 검사 미평가", "eGFR 산출 보류", "AKI 미평가", "ISTH DIC 점수 미평가", "통증 상세 문진 미확인", "이전 평가 기록"))]
+    priority = ("환자 위치:", "활력:", "Labs:", "특수검사:", "Sx:", "소아 증상:", "나이:", "모드:", "Dx:", "Chemo:")
+    ordered = sorted(sections, key=lambda x: next((i for i,k in enumerate(priority) if x.startswith(k)), len(priority)))
+    for item in clinical + ordered:
+        # Keep individual observations intact, never cut a numeric value or sentence.
+        if item in selected: continue
+        if len(render(selected + [item]).encode('utf-8')) <= budget:
+            selected.append(item)
+        elif item.startswith(("Labs:", "특수검사:", "활력:", "Sx:")):
+            label, value = item.split(":", 1)
+            delimiter = ", " if label in ("Labs", "특수검사") else "; "
+            for part in value.split(delimiter):
+                entry = label + ":" + part
+                if part.strip() and entry not in selected and len(render(selected + [entry]).encode('utf-8')) <= budget:
+                    selected.append(entry)
+    return [render(selected)]
 
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
         import qrcode
-        img = qrcode.make(text)
+        img = qrcode.make(text, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return buf.getvalue()
@@ -3750,15 +3773,16 @@ with t_report:
         with st.expander("병원 전달용 텍스트 보기", expanded=False):
             st.code(qr_text, language="text")
         _payloads = _qr_payloads(qr_text)
-        _images = [_qr_image_bytes(p) for p in _payloads]
-        if all(_images):
-            if len(_images) > 1:
-                st.warning(f"전체 정보 보존을 위해 QR {len(_images)}개로 나누었습니다. 모든 QR 또는 전체 텍스트를 의료진에게 전달하세요.")
-            for _i, qr_png in enumerate(_images):
-                st.image(qr_png, caption=f"병원 전달 QR {_i+1}/{len(_images)}", width=320)
-                st.download_button(f"QR 이미지 {_i+1}(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png" if len(_images)==1 else f"bloodmap_hospital_qr_{_i+1}.png", mime="image/png", key=wkey(f"hospital_qr_{_i}"))
+        qr_png = _qr_image_bytes(_payloads[0]) if _payloads else b""
+        if qr_png:
+            if _payloads[0] != qr_text:
+                st.warning("단일 QR 요약본입니다. 일부 상세 정보는 전체 보고서에서 반드시 확인하세요.")
+                with st.expander("실제 QR 내용 확인"):
+                    st.code(_payloads[0], language="text")
+            st.image(qr_png, caption="병원 전달 QR (1개)", width=320)
+            st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png", key=wkey("hospital_qr_0"))
         else:
-            st.error("QR 생성 실패. 아래 전체 텍스트를 의료진에게 전달하세요.")
+            st.error("안전한 단일 QR 생성 불가. 아래 전체 텍스트를 의료진에게 전달하세요.")
             st.code(qr_text, language="text")
         st.download_button("병원 전달 전체 텍스트 다운로드", data=qr_text.encode('utf-8'), file_name="bloodmap_hospital_summary.txt", mime="text/plain", key=wkey("hospital_summary_txt"))
 
@@ -3938,7 +3962,7 @@ with t_report:
                 lines.append("")
 
         lines.append("---")
-        lines.append("### 🏥 병원 전달용 텍스트 (전체 QR 합산 내용)")
+        lines.append("### 🏥 병원 전달용 텍스트 (전체 원본 · QR 요약과 구분)")
         lines.append(qr_text)
         lines.append("")
 
