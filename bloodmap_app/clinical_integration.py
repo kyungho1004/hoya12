@@ -1,6 +1,8 @@
 """P0 conservative integration; no new diagnostic thresholds or treatment orders."""
 import re
 
+TRIAGE_RUNTIME_REVISION = "RC8"
+
 LABELS = ('⚪ LEVEL 0 — 평가 제한 / 안전 보장 아님', '🟧 LEVEL 1 — 주의 및 재평가', '🚨 LEVEL 2 — 응급', '🚨 LEVEL 3 — 중환자 고위험')
 
 def severity_of(level):
@@ -243,7 +245,8 @@ def home_symptom_screen(labs, symptoms, temp=None, oncology=None):
         add(1, '통증 정도 입력 확인 필요: 0~10점 정수로 입력')
         score = None
     if score is not None and score > 0:
-        add(1, '통증 보고: 위치·발생 시간·동반 증상 확인')
+        # RC7: mild score alone is an advisory, not an acute severity floor.
+        add(1 if score >= 4 else 0, '통증 보고: 위치·발생 시간·동반 증상 확인')
         if score >= 7:
             add(2, '심한 통증 보고: 신속한 응급 평가 필요')
     if pain and score == 0:

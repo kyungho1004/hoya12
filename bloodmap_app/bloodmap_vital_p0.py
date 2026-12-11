@@ -2,6 +2,8 @@
 import math
 import re
 
+TRIAGE_RUNTIME_REVISION = "RC8"
+
 def parse_lab_number(value):
     """Strict scalar: dot decimal, comma thousands; no implicit unit conversion."""
     if value is None or isinstance(value, bool):
@@ -206,7 +208,11 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             if severe: flag(2,"현저한 혈압 상승: 즉시 평가")
             elif age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
         high=(s is not None and s>=bs) or (d is not None and d>=bd)
-        if high: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
+        if high and age < 18: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
+        elif age >= 18 and ((s is not None and s >= 140) or (d is not None and d >= 90)):
+            flag(1,"혈압 상승: 안정 상태 재측정 및 임상 재평가 (확진 아님)")
+        elif high and age >= 18:
+            notes.append("혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)")
         if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
@@ -216,10 +222,10 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         severe_bp = (s is not None and s >= 180) or (d is not None and d >= 120)
         high_hr = h is not None and h > 100
         high_rr = r is not None and r > 20
-        if s is not None and s >= 120:
-            flag(1, "성인 모드 조건부 선별: 수축기 혈압 상승; 연령 확인 및 안정 상태 재측정")
-        if d is not None and d >= 80:
-            flag(1, "성인 모드 조건부 선별: 이완기 혈압 상승; 연령 확인 및 안정 상태 재측정")
+        if (s is not None and s >= 140) or (d is not None and d >= 90):
+            flag(1, "성인 모드 조건부 선별: 혈압 상승; 연령 확인 및 안정 상태 재측정")
+        elif (s is not None and s >= 120) or (d is not None and d >= 80):
+            notes.append("혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)")
         if severe_bp:
             flag(2, "성인 모드 조건부 선별: 현저한 혈압 상승(SBP ≥180 또는 DBP ≥120); 즉시 의료진 평가 및 재측정, 급성 장기손상 증상 확인; 고혈압성 응급 확정 아님")
             if any(symptoms.get(k) for k in ("confusion", "thunderclap", "chest_pain", "dyspnea", "visual_change")) or aki in (2, 3):

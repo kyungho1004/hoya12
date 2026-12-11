@@ -546,7 +546,10 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
         import special_tests as _active_special
         from pathlib import Path as _PolicyPath
         from safety_precision import verify_release
+        import bloodmap_vital_p0 as _active_vital
         _integrity = verify_release(_PolicyPath(__file__).resolve().parent)
+        if any(getattr(m, "TRIAGE_RUNTIME_REVISION", None) != "RC8" or _PolicyPath(m.__file__).resolve().parent != _PolicyPath(__file__).resolve().parent for m in (_ci, _active_vital)):
+            raise RuntimeError("RC8 runtime mismatch; restart deployment")
         if not _integrity["ok"]:
             raise RuntimeError("release integrity mismatch")
         _expected = "P0-INTEGRATION-20261210-R2"
@@ -652,7 +655,7 @@ def render_safety_lock_release(route):
         return
     st.error(f"🔒 Safety Lock — LEVEL {record['severity']} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
-    with st.expander("Safety Lock 재평가 및 해제"):
+    with st.expander("Safety Lock 재평가 및 해제", expanded=True):
         if not _bloodmap_admin_authenticated():
             st.warning("관리자 로그인이 필요합니다. 아래 관리자 인증 메뉴에서 로그인하세요.")
             return
@@ -3621,6 +3624,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
+        lines.append("_보고서 빌드: RC8 (임상 모듈 불일치 시 별도 경보)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")

@@ -102,9 +102,13 @@ class UIRegression(unittest.TestCase):
         self.assert_limited_report()
 
     def test_bp_screen_boundary(self):
-        self.adult(sbp=120, dbp=80)
+        for sbp, dbp in ((120, 70), (110, 80), (120, 80), (139, 89)):
+            self.adult(sbp=sbp, dbp=dbp)
+            self.independent_level(0)
+            self.assert_limited_report()
+            self.assertNotIn('최종 행동 지침:', self.report())
+        self.adult(sbp=140, dbp=90)
         self.independent_level(1)
-        self.assertIn('LEVEL 1', self.report())
 
     def test_hypoxemia_and_recovery(self):
         self.adult(spo2=85)
@@ -208,7 +212,7 @@ class UIRegression(unittest.TestCase):
         self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
-        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
+        for score, level in ((0, 0), (1, 0), (2, 0), (3, 0), (4, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
             self.select('sym_pain_score', score)
             self.run_app()
             report = self.report()

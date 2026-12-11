@@ -299,7 +299,11 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
             if severe: flag(2,"현저한 혈압 상승: 즉시 평가")
             elif age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
         high=(s is not None and s>=bs) or (d is not None and d>=bd)
-        if high: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
+        if high and age < 18: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
+        elif age >= 18 and ((s is not None and s >= 140) or (d is not None and d >= 90)):
+            flag(1,"혈압 상승: 안정 상태 재측정 및 임상 재평가 (확진 아님)")
+        elif high and age >= 18:
+            notes.append("혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)")
         if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
