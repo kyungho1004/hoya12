@@ -1106,6 +1106,7 @@ with t_vitals:
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
     from bloodmap_vital_p0 import render_independent_triage
+    st.caption("아래는 활력징후 단독 평가입니다. 최종 통합 응급도와 기존 잠금 상태는 이 탭 하단에 표시됩니다.")
     render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
 
 
@@ -3385,6 +3386,14 @@ with t_report:
             _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
             with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
                 st.code("\n".join(_diag_lines))
+    # RC9: share the report's final evaluated result, without a new assessment or lock write.
+    with t_vitals:
+        st.markdown("### 최종 통합 응급도 (보고서·QR 동일)")
+        (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
+        for _shared_reason in reasons:
+            if _shared_reason.startswith(("현재 독립 평가:", "Safety Lock:", "최종 행동 지침:")):
+                st.write(_shared_reason)
+        render_safety_lock_release("vitals")
     render_safety_lock_release("report")
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
@@ -3624,7 +3633,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC8 (임상 모듈 불일치 시 별도 경보)_")
+        lines.append("_보고서 빌드: RC9 (RC8 임상 엔진 유지)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
@@ -3639,6 +3648,8 @@ with t_report:
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
         lines.append(f"- 판정: {level}")
+        if any(r.startswith("Safety Lock:") for r in reasons):
+            lines.append("- 최종 판정은 기존 응급 경보 잠금을 포함합니다. 현재 독립 평가와 구분하세요.")
         _pain = st.session_state.get(wkey("sym_pain_score"))
         if _pain is not None: lines.append(f"- 통증 정도: {_pain}/10점")
         if _report_present(_pain_history_summary()): lines.append("- 통증 상세: " + _pain_history_summary())

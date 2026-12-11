@@ -750,6 +750,18 @@ class Regression(unittest.TestCase):
         self.assertEqual(c.severity_of(level),0,notes)
         self.assertFalse(any("수축기 혈압 상승" in n for n in notes))
 
+    def test_rc9_shared_final_display(self):
+        tree = ast.parse((ROOT / "app.py").read_text())
+        blocks = [n for n in ast.walk(tree) if isinstance(n, ast.With) and any(isinstance(i.context_expr, ast.Name) and i.context_expr.id == "t_vitals" for i in n.items)]
+        shared = [n for n in blocks if "최종 통합 응급도 (보고서·QR 동일)" in ast.unparse(n)]
+        self.assertEqual(len(shared), 1)
+        src = ast.unparse(shared[0])
+        self.assertIn("str(level)", src)
+        self.assertIn("in reasons", src)
+        self.assertIn("render_safety_lock_release('vitals')", src)
+        self.assertNotIn("emergency_level(", src)
+        self.assertNotIn("persistent_safety_lock(", src)
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
