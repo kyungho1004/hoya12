@@ -3649,7 +3649,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC10.1 (RC10 임상 엔진 유지 · 경보 이력 가독성 개선)_")
+        lines.append("_보고서 빌드: RC10.2 (RC8 응급도 기준 유지 · 원인별 잠금 재평가 개선)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")

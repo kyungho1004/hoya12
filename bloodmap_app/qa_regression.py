@@ -791,6 +791,31 @@ class Regression(unittest.TestCase):
         state=make(); run(state,{'K':6.5}); state['vital_spo2']=99; run(state); self.assertFalse(release(state))
         state=make(); state[name]={'severity':3,'reasons':['legacy'],'required_labs':[]}; state['vital_spo2']=99; run(state); self.assertFalse(release(state))
 
+    def test_rc102_missing_pain_exact_report(self):
+        from clinical_integration import assess_patient, persistent_safety_lock, release_persistent_safety_lock, severity_of
+        from types import SimpleNamespace
+        key=lambda k:k
+        name='persistent_safety_lock_v1'
+        def make():
+            return dict(is_peds=False,vital_sbp=120,vital_dbp=80,vital_rr=18,vital_spo2=85,vital_avpu='A',vital_oxygen='실내공기')
+        def run(state, sym=None):
+            sym={} if sym is None else sym
+            level, notes, _=assess_patient({},37.6,80,sym,st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+            final, notes=persistent_safety_lock(state,key,level,notes,{},37.6,80,sym)
+            return severity_of(level),severity_of(final),notes
+        def release(state, confirmed=True, reason='clinician review'):
+            return release_persistent_safety_lock(state,key,confirmed=confirmed,reason=reason)
+        state=make(); self.assertEqual(run(state)[:2],(3,3)); self.assertTrue(state[name]['isolated_hypoxemia']); self.assertFalse(release(state))
+        state['vital_spo2']=99; self.assertEqual(run(state)[:2],(0,3)); self.assertTrue(state[name]['ready']); self.assertIn('통증 정도',state[name]['release_optional_missing'])
+        self.assertFalse(release(state,False)); self.assertFalse(release(state,reason='')); self.assertTrue(release(state)); self.assertEqual(run(state)[:2],(0,0))
+        self.assertIn('통증 정도',state['persistent_safety_lock_audit_v1'][0]['release_optional_missing'])
+        for bad in (-1,11,2.5,True,'bad',float('nan')):
+            state=make(); run(state); state['vital_spo2']=99; run(state,{'pain_score':bad}); self.assertFalse(release(state),bad)
+        for change in ({'vital_rr':None},{'vital_spo2':None},{'vital_oxygen':'산소 공급 중'},{'is_peds':True}):
+            state=make(); run(state); state['vital_spo2']=99; state.update(change); run(state); self.assertFalse(release(state),change)
+        state=make(); run(state,{'chest_pain':True}); state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+        state=make(); run(state); state['vital_spo2']=99; run(state,{'pain_score':7}); self.assertFalse(release(state))
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])

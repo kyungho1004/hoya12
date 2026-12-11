@@ -760,6 +760,8 @@ def _isolated_hypoxemia_episode(reasons, clean, vitals, age):
         "생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.",
         "통증 안전 경보: 현재 통증과 고위험 활력징후 동반: 즉시 응급 평가",
         "통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음",
+        "통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음",
+        "체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지",
     }
     prefixes = ("핵심 검사 미평가/미확인:", "미평가/미확인:", "통증 상세 문진 미확인:")
     return ("SpO₂ <90%: 중증 저산소혈증 위험" in reasons
@@ -795,7 +797,8 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     if record.get("severity", 0) < 2:
         return level, reasons
     v = vital_screen(raw_v, age, hr, temp, symptoms)
-    score = number((symptoms or {}).get("pain_score"))
+    raw_score = (symptoms or {}).get("pain_score")
+    score = number(raw_score)
     record["current"] = current
     from anthropometric_guard import screen as body_screen
     from renal_guard import profile
@@ -806,8 +809,13 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
         and number(raw_v.get("spo2")) is not None and 94 <= number(raw_v.get("spo2")) <= 100) else set()
     record["release_missing_vitals"] = sorted(set(v["missing"]) - optional)
     record["release_optional_missing"] = sorted(set(v["missing"]) & optional)
+    # Only genuinely absent pain scores qualify; invalid values never qualify.
+    pain_optional = bool(optional and raw_score is None and current == 0)
+    if pain_optional:
+        record["release_optional_missing"].append("통증 정도")
+    pain_valid = not isinstance(raw_score, bool) and score is not None and 0 <= score <= 10 and score == int(score)
     record["ready"] = bool(current < 2 and v["severity"] == 0 and not record["release_missing_vitals"]
-        and score is not None and 0 <= score <= 10 and score == int(score)
+        and (pain_valid or pain_optional)
         and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
     record["missing_recheck_labs"] = sorted(k for k in record.get("required_labs", []) if clean.get(k) is None)
