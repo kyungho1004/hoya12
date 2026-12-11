@@ -1053,8 +1053,8 @@ def build_peds_notes(
         if top3:
             lines.append("[상위 점수] " + " / ".join([f"{k}:{v}" for k, v in top3]))
     if not lines:
-        lines.append("(특이 소견 없음)")
-    return "\\n".join(lines)
+        lines.append("(선택된 증상 없음 — 미확인 포함)")
+    return "\n".join(lines)
 
 # ---------- Tabs ----------
 tab_labels = ["🏠 홈", "👶 소아 증상", "🩺 활력징후", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
@@ -1125,9 +1125,14 @@ def _render_clinical_history(route="home"):
     def field(k):
         label, options = fields[k]
         return _shared_select("hx_"+k, label, options, route)
+    st.caption("위험 증상 — 현재 해당하는지 확인하세요. 심한 호흡곤란, 멈추지 않는 출혈, 새 마비 또는 의식 저하가 있으면 병원 밖에서는 즉시 119, 병원 안에서는 의료진 호출이 우선입니다.")
+    for k in ("breath","bleed","neuro","syncope","sweat","bladder"):
+        field(k)
+    st.caption("기본 병력 — 최근 다친 적이나 수술 여부를 확인하세요.")
+    answers = {parent: field(parent) for parent in ("trauma", "surgery")}
     # Preserve hidden widget values on rerun; explicit negative parent clears only its details.
     for parent, children in (("trauma", ("trauma_time","mechanism","site","major_trauma")), ("surgery", ("surgery_time","surgery_site"))):
-        answer = field(parent)
+        answer = answers[parent]
         for child in children:
             if answer == "있음":
                 field(child)
@@ -1136,10 +1141,6 @@ def _render_clinical_history(route="home"):
                 st.session_state[key] = None if answer == "없음" else st.session_state.get(key)
     with st.expander("기타 병력 (약물·부동·기저질환 등)", expanded=False):
         for k in ("anticoag","immobile","cardiac","immune","infection","allergy"):
-            field(k)
-    st.caption("심한 호흡곤란, 멈추지 않는 출혈, 새 마비 또는 의식 저하가 있으면 즉시 119에 신고하세요 (병원 안에서는 의료진 호출).")
-    with st.expander("추가 위험 증상 확인", expanded=False):
-        for k in ("syncope","sweat","breath","bleed","neuro","bladder"):
             field(k)
 
 def _clinical_history_summary():
@@ -1155,6 +1156,9 @@ def _render_shared_symptoms(route):
     _shared_checkbox('sym_chest', "가슴이 아파요 (흉통)", route)
     _shared_checkbox('sym_thunderclap', "갑자기 번개처럼 극심한 두통이 생겼어요", route)
     _shared_checkbox('sym_visual_change', "시야가 이상하거나 물체가 두 개로 보여요", route)
+    _shared_checkbox('sym_new_seizure', '새로 발생한 경련', route)
+    _shared_checkbox('sym_focal_weakness', '갑작스러운 한쪽 팔다리 힘 빠짐', route)
+    _shared_checkbox('sym_severe_abdominal_pain', '심하거나 빠르게 악화되는 복통', route)
     with st.expander("추가 증상 (출혈·소화기·기타)", expanded=False):
         _shared_checkbox('sym_hematuria', "소변에 피가 섞여 나와요 (혈뇨)", route)
         _shared_checkbox('sym_melena', "변이 타르처럼 검고 끈적해요 (흑색변)", route)
@@ -1164,14 +1168,11 @@ def _render_shared_symptoms(route):
         _shared_checkbox('sym_pvomit', "구토가 6시간 넘게 계속돼요", route)
         _shared_checkbox('sym_abdominal_pain', '복통', route)
         _shared_checkbox('sym_right_lower_abdominal_pain', '오른쪽 아랫배 통증', route)
-        _shared_checkbox('sym_severe_abdominal_pain', '심하거나 빠르게 악화되는 복통', route)
         _shared_checkbox('sym_abdominal_distension', '복부팽만', route)
         _shared_checkbox('sym_diarrhea', '설사', route)
         _shared_checkbox('sym_no_stool_gas', '배변과 방귀가 모두 멈춤', route)
         _shared_checkbox('sym_bilious_vomit', '초록색 담즙성 구토', route)
         _shared_checkbox('sym_chills', '오한', route)
-        _shared_checkbox('sym_new_seizure', '새로 발생한 경련', route)
-        _shared_checkbox('sym_focal_weakness', '갑작스러운 한쪽 팔다리 힘 빠짐', route)
         _shared_checkbox('sym_swallowing_difficulty', '삼키기 어려움', route)
 
 def _shared_checkbox(name, label, route):
@@ -1192,23 +1193,21 @@ with t_home:
     st.caption("환자 상태 평가 · Pain UI v4")
     from safety_precision import LOCATION_OPTIONS
     st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
+    _render_clinical_history()
+    _render_shared_symptoms("home")
     _render_pain_score(_pain_key)
     with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
         _render_pain_history()
-    with st.expander("기본 병력·외상·수술·위험 증상 (선택사항)", expanded=False):
-        _render_clinical_history()
-    _render_shared_symptoms("home")
 
 with t_vitals:
     _vital_final_slot = st.container()
     st.subheader("활력징후")
     st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
+    _render_clinical_history("vitals")
+    _render_shared_symptoms("vitals")
     _render_pain_score(_pain_mirror_key)
     with st.expander("통증 상세 문진", expanded=False):
         _render_pain_history("vitals")
-    with st.expander("기본 병력·외상·수술·위험 증상", expanded=False):
-        _render_clinical_history("vitals")
-    _render_shared_symptoms("vitals")
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -2468,7 +2467,7 @@ _block_spurious_home()
 
 # PEDS
 with t_peds:
-    st.subheader("소아 증상 기반 점수 + 보호자 설명 + 해열제 계산")
+    st.subheader("소아 증상 평가 + 보호자 설명 + 해열제 안내")
     render_peds_nav_md()
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
@@ -2628,7 +2627,7 @@ with t_peds:
     st.caption("호흡곤란, 의식저하, 심한 증상 또는 이동이 어려운 경우 119. 항암치료 중 발열은 즉시 치료팀에 연락하세요.")
 
     # ORS(경구수분보충) 가이드 — 설사/지속구토/소변감소 시 노출
-    if _ped_floor < 2 and ((stool != "없음") or persistent_vomit or oliguria or red_dehydration):
+    if _ped_floor < 2 and risk_badge != "🚨" and not red_seizure and st.session_state.get(wkey("vital_avpu")) not in ("V", "P", "U") and ((stool != "없음") or persistent_vomit or oliguria or red_dehydration):
         with st.expander("🥤 ORS 경구 수분 보충 가이드", expanded=False):
             st.markdown("- 5~10분마다 소량씩, 구토가 멎으면 양을 서서히 늘립니다.")
             st.markdown("- 차가운 온도보다는 **미지근한 온도**가 흡수에 유리할 수 있습니다.")
@@ -2698,7 +2697,9 @@ with t_peds:
         score["수족구 의심"] += 40
 
     ordered = sorted(score.items(), key=lambda x: x[1], reverse=True)
-    st.write("• " + " / ".join([f"{k}: {v}" for k, v in ordered if v > 0]) if any(v > 0 for _, v in ordered) else "• 특이 점수 없음")
+    with st.expander("검증 전 내부 참고 점수 (진단·확률 아님)", expanded=False):
+        st.caption("임상 검증되지 않은 규칙 가중치입니다. 질환 확률, 진단, 응급도 또는 안전 판정에 사용하지 않습니다.")
+        st.write("• " + " / ".join([f"{k}: {v}" for k, v in ordered if v > 0]) if any(v > 0 for _, v in ordered) else "• 양성 가중치 없음")
     # 보호자 설명 렌더 + peds_notes 저장
     if _ped_floor < 2:
         render_caregiver_notes_peds(
@@ -2710,7 +2711,7 @@ with t_peds:
         notes = build_peds_notes(
             stool=stool, fever=fever, persistent_vomit=persistent_vomit, oliguria=oliguria,
             cough=cough, nasal=nasal, eye=eye, abd_pain=abd_pain, ear_pain=ear_pain,
-            rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, duration=duration_val, score=score, max_temp=max_temp, red_seizure=red_seizure, red_bloodstool=red_bloodstool, red_night=red_night, red_dehydration=red_dehydration
+            rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, duration=duration_val, score=None, max_temp=max_temp, red_seizure=red_seizure, red_bloodstool=red_bloodstool, red_night=red_night, red_dehydration=red_dehydration
         )
     except Exception:
         notes = ""
@@ -3298,6 +3299,8 @@ def _build_hospital_summary(triage):
     if _clinical_history_summary() != "미확인": sym_line += "; 병력: " + _clinical_history_summary()
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
+    from clinical_integration import pediatric_report_summary
+    ped_summary = pediatric_report_summary(st.session_state, wkey)
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
     pick += [k for k, _ in EXTRA_LABS]
     lab_parts = []
@@ -3361,11 +3364,25 @@ def _build_hospital_summary(triage):
     _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
     timeline_line = "; ".join(treatment_timeline()) or "미확인"
-    fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
+    fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("소아 증상", ped_summary), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
     chunks = [f"{label}:{value}" for label,value in fields if _report_present(value)]
     if labs_line: chunks.append(labs_line.removeprefix(" | "))
     chunks.insert(0, f"응급도:{triage_level} — {risk_line}")
     return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
+
+def _qr_payloads(text):
+    """Keep full text; split oversized UTF-8 payload without losing characters."""
+    if len(text.encode('utf-8')) <= 900:
+        return [text]
+    chunks, part, size = [], [], 0
+    for char in text:
+        n = len(char.encode('utf-8'))
+        if size + n > 650:
+            chunks.append(''.join(part)); part, size = [], 0
+        part.append(char); size += n
+    if part: chunks.append(''.join(part))
+    return [f'BloodMap {i+1}/{len(chunks)}\n{chunk}' for i,chunk in enumerate(chunks)]
+
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -3725,16 +3742,22 @@ with t_report:
         qr_text = _build_hospital_summary((level, reasons, contrib))
         with st.expander("병원 전달용 텍스트 보기", expanded=False):
             st.code(qr_text, language="text")
-        qr_png = _qr_image_bytes(qr_text)
-        if qr_png:
-            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width=320)
-            st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
+        _payloads = _qr_payloads(qr_text)
+        _images = [_qr_image_bytes(p) for p in _payloads]
+        if all(_images):
+            if len(_images) > 1:
+                st.warning(f"전체 정보 보존을 위해 QR {len(_images)}개로 나누었습니다. 모든 QR 또는 전체 텍스트를 의료진에게 전달하세요.")
+            for _i, qr_png in enumerate(_images):
+                st.image(qr_png, caption=f"병원 전달 QR {_i+1}/{len(_images)}", width=320)
+                st.download_button(f"QR 이미지 {_i+1}(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png" if len(_images)==1 else f"bloodmap_hospital_qr_{_i+1}.png", mime="image/png", key=wkey(f"hospital_qr_{_i}"))
         else:
-            st.info("QR 생성 실패(용량 초과 또는 라이브러리 오류 가능). 위 전체 텍스트를 공유하세요.")
+            st.error("QR 생성 실패. 아래 전체 텍스트를 의료진에게 전달하세요.")
+            st.code(qr_text, language="text")
+        st.download_button("병원 전달 전체 텍스트 다운로드", data=qr_text.encode('utf-8'), file_name="bloodmap_hospital_summary.txt", mime="text/plain", key=wkey("hospital_summary_txt"))
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC13 (RC12 유지 · 환자용 통합 응급도 및 문진 접근성)_")
+        lines.append("_보고서 빌드: RC15 (RC14 유지 · 소아 보고서 및 QR 보완)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
@@ -3755,6 +3778,9 @@ with t_report:
         if _pain is not None: lines.append(f"- 통증 정도: {_pain}/10점")
         if _report_present(_pain_history_summary()): lines.append("- 통증 상세: " + _pain_history_summary())
         lines.append("- 기본 병력: " + _clinical_history_summary())
+        from clinical_integration import pediatric_report_summary
+        _ped_report = pediatric_report_summary(st.session_state, wkey)
+        if _ped_report: lines.append("- 소아 증상 및 보호자 관찰: " + _ped_report)
         if _report_present(st.session_state.get(wkey("patient_location_v1"))): lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1")))
         if severity_of(level) >= 2:
             lines.append("- 보고서 작성이나 식이 조절로 응급 평가를 지체하지 마세요.")
@@ -3905,7 +3931,7 @@ with t_report:
                 lines.append("")
 
         lines.append("---")
-        lines.append("### 🏥 병원 전달용 텍스트 (QR 동일 내용)")
+        lines.append("### 🏥 병원 전달용 텍스트 (전체 QR 합산 내용)")
         lines.append(qr_text)
         lines.append("")
 
