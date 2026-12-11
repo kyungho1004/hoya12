@@ -1106,6 +1106,16 @@ def _render_pain_history():
     for name, label, options in _PAIN_HISTORY:
         st.selectbox(label, [None, *options], format_func=lambda v: "미입력 / 잘 모르겠어요" if v is None else v, key=wkey("pain_history_" + name))
 
+def _render_clinical_history():
+    from clinical_integration import HISTORY_FIELDS
+    st.caption("아는 항목만 선택하세요. 미확인은 없음이 아닙니다. 검사·측정을 기다리느라 응급 진료를 늦추지 마세요.")
+    for key, label, options in HISTORY_FIELDS:
+        st.selectbox(label, [None, *options], format_func=lambda v: "미확인" if v is None else v, key=wkey("hx_"+key))
+
+def _clinical_history_summary():
+    from clinical_integration import HISTORY_FIELDS
+    return "; ".join(label+": "+str(st.session_state.get(wkey("hx_"+key))) for key,label,options in HISTORY_FIELDS if st.session_state.get(wkey("hx_"+key)) in options) or "미확인"
+
 # Synchronize before either widget is instantiated on this rerun.
 _pain_key = wkey("sym_pain_score")
 _pain_mirror_key = wkey("sym_pain_score_vitals")
@@ -1119,6 +1129,8 @@ with t_home:
     _render_pain_score(_pain_key)
     with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
         _render_pain_history()
+    with st.expander("기본 병력·외상·수술·위험 증상 (선택사항)", expanded=False):
+        _render_clinical_history()
 
 with t_vitals:
     st.subheader("활력징후")
@@ -3264,6 +3276,7 @@ def _build_hospital_summary(triage):
     if _pain is not None: sym_line += "; 통증 정도: " + f"{_pain}/10점"
     if _report_present(_pain_history_summary()): sym_line += "; 통증 상세: " + _pain_history_summary()
     sym_line = sym_line.lstrip("; ")
+    if _clinical_history_summary() != "미확인": sym_line += "; 병력: " + _clinical_history_summary()
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
@@ -3692,7 +3705,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC11 (RC8 응급도 기준 유지 · 해제 직전 재검증 및 이력 표시)_")
+        lines.append("_보고서 빌드: RC12 (RC11 유지 · 병력 및 증상 통합 선별)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
@@ -3712,6 +3725,7 @@ with t_report:
         _pain = st.session_state.get(wkey("sym_pain_score"))
         if _pain is not None: lines.append(f"- 통증 정도: {_pain}/10점")
         if _report_present(_pain_history_summary()): lines.append("- 통증 상세: " + _pain_history_summary())
+        lines.append("- 기본 병력: " + _clinical_history_summary())
         if _report_present(st.session_state.get(wkey("patient_location_v1"))): lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1")))
         if severity_of(level) >= 2:
             lines.append("- 보고서 작성이나 식이 조절로 응급 평가를 지체하지 마세요.")
