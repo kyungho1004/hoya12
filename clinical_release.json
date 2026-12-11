@@ -2,7 +2,7 @@
   "release": "Clinical Precision 2.0 / phase 3b",
   "sha256": {
     "app.py": "db5b2a0e127acffd9d5739fb8d1fea6c2260445ee327f08120e6b05eb453ff8d",
-    "clinical_integration.py": "9be001d21323ca7b267badea9e37a0ee7959d52b28c7c0e60c0ee81b05893006",
+    "clinical_integration.py": "e4540c3fada39bb02f6b696e90a29a05f13ba921b4f7e889febd4900d787bedd",
     "special_tests.py": "ec141999ecbac7e18d8f6ad0d5e5064510156e5b8a1668a924f30223696f5e19",
     "emergency_engine.py": "41e88ac298d0746d318aea5091e6b6084b5322ba95ece8e22c2fad84ddcfead6",
     "bloodmap_vital_p0.py": "d2f2daf3f64c5fbce5fbfe4157c359be0c8b251d8510881fba6bfa8e140d5d61",
