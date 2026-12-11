@@ -530,6 +530,57 @@ def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vita
     return level, notes
 
 
+# Provisional pediatric observation rules for validation-only beta.
+PED_OBSERVATIONS = (
+    ('p_obs_breath', '숨쉬기 매우 힘듦/가슴이 심하게 들어감', 3),
+    ('p_obs_cyanosis', '입술 또는 혀가 파래짐', 3),
+    ('p_obs_unresponsive', '깨우기 어렵거나 반응이 없음', 3),
+    ('p_obs_seizing', '현재 경련 중', 3),
+    ('p_obs_bile', '초록색 담즙성 구토', 2),
+    ('p_obs_drink', '수유 또는 물을 거의 못 먹음', 2),
+    ('p_obs_lethargy', '평소보다 현저히 처짐', 2),
+    ('p_obs_cry', '달래도 계속 심하게 울음', 1),
+)
+
+
+def pediatric_observation_status(state, wkey, key):
+    """Explicit tri-state, with conservative legacy checkbox migration."""
+    value = state.get(wkey(key + '_status_v2'))
+    if value in ('있음', '없음', '미확인'):
+        return value
+    return '있음' if state.get(wkey(key)) is True else '미확인'
+
+
+def pediatric_observation_screen(state, wkey, labs, temp):
+    from renal_guard import confirmed_age
+    from emergency_engine import assess_pediatric, number
+    age = confirmed_age(state, wkey)
+    if not (age < 18 if age is not None else state.get(wkey('is_peds')) is True):
+        return 0, []
+    get = lambda k, default=None: state.get(wkey(k), default)
+    selected = [(label, grade) for key, label, grade in PED_OBSERVATIONS if pediatric_observation_status(state, wkey, key) == '있음']
+    floor = max((grade for _, grade in selected), default=0)
+    notes = ['소아 관찰 증상: '+label for label, _ in selected]
+    if get('p_red_seizure') is True:
+        floor = max(floor, 2)
+    fever = get('p_fever', '없음')
+    temps = [number(x) for x in (temp, get('p_max_temp'))]
+    peak = max((x for x in temps if x is not None and 20 <= x <= 45), default=None)
+    badge, _, reasons = assess_pediatric(fever=fever, max_temp=peak, anc=labs.get('ANC'), age_years=age,
+        oncology={'예':True,'아니오':False}.get(get('p_triage_oncology')),
+        **{name: get(key, False) is True for name,key in (
+            ('persistent_vomit','p_pvomit'),('oliguria','p_oliguria'),('petechiae','p_petechiae'),
+            ('red_seizure','p_red_seizure'),('red_bloodstool','p_red_blood'),('red_night','p_red_night'),
+            ('red_dehydration','p_red_dehyd'),('hives','p_hives'),('abd_pain','p_abd_pain'))},
+        wheeze=get('p_wheeze','없음'), other_symptoms=any(get(k,'없음') not in ('없음',None) for k in ('p_nasal','p_cough','p_stool','p_eye','p_constipation','p_sputum')) or any(get(k) is True for k in ('p_ear_pain','p_rash','p_migraine','p_hfmd')))
+    floor = max(floor, {'🚨':2,'🟠':1,'🟡':1}.get(badge,0))
+    notes.extend('소아 증상 평가: '+r for r in reasons)
+    if badge == '🟡' and not reasons: notes.append('소아 증상 보고: 경과 및 동반 증상 재평가 필요')
+    if selected or reasons or badge == '🟡':
+        notes.append('소아 증상 선별 기준: 임상 검증 전, 미선택은 증상 부재 확정 아님')
+    return floor, notes
+
+
 def safety_contract(labs, temp, hr, symptoms, st, wkey):
     """Independent symptom floor and missing-data audit; no persistent severity lock."""
     from emergency_engine import number, assess
@@ -556,6 +607,9 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     v = vital_inputs(st, wkey)
     result = vital_screen(v, confirmed_age(state, wkey), hr, temp, symptoms)
     n = max(n, result.get('severity', 0))
+    ped_floor, ped_notes = pediatric_observation_screen(state, wkey, labs, temp)
+    n = max(n, ped_floor)
+    notes.extend(ped_notes)
     notes.extend(result.get('notes', []))
     history = {k: state.get(wkey('pain_history_'+k)) for k in ('onset','duration','start','location','pattern','trend')}
     pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
