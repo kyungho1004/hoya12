@@ -5,10 +5,12 @@ import hashlib
 import json
 
 
-def capture_episode(record, severity, labs, reasons):
+def capture_episode(record, severity, labs, reasons, *, vitals=None):
     episodes = list(record.get('episodes', []))
     snapshot = {'severity': severity, 'labs': {k:v for k,v in labs.items() if v is not None},
                 'reasons': list(dict.fromkeys(reasons))[:100], 'specimen_time': None}
+    if vitals is not None:
+        snapshot['vitals'] = dict(vitals)
     if episodes and all(episodes[-1].get(k) == v for k,v in snapshot.items()):
         return
     snapshot['evaluated_at'] = datetime.now(timezone.utc).isoformat()

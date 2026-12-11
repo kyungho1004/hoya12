@@ -762,6 +762,35 @@ class Regression(unittest.TestCase):
         self.assertNotIn("emergency_level(", src)
         self.assertNotIn("persistent_safety_lock(", src)
 
+    def test_rc10_cause_specific_lock(self):
+        from clinical_integration import assess_patient, persistent_safety_lock, release_persistent_safety_lock, severity_of
+        from types import SimpleNamespace
+        key=lambda k:k
+        def make():
+            return dict(is_peds=False,vital_sbp=120,vital_dbp=70,vital_rr=18,vital_spo2=85,vital_avpu='A',vital_oxygen='실내공기')
+        def run(state, labs=None):
+            sym={'pain_score':2}; labs=labs or {}
+            level, notes, _=assess_patient(labs,37.2,80,sym,st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+            final, notes=persistent_safety_lock(state,key,level,notes,labs,37.2,80,sym)
+            return severity_of(level),severity_of(final),notes
+        def release(state, confirmed=True):
+            return release_persistent_safety_lock(state,key,confirmed=confirmed,reason='clinician review')
+        name='persistent_safety_lock_v1'
+        state=make(); self.assertEqual(run(state)[:2],(3,3)); self.assertFalse(release(state))
+        state['vital_spo2']=99; self.assertEqual(run(state)[:2],(0,3)); self.assertTrue(state[name]['ready'])
+        self.assertFalse(release(state,False)); self.assertTrue(release(state)); self.assertEqual(run(state)[:2],(0,0))
+        self.assertEqual(state['persistent_safety_lock_audit_v1'][0]['episodes'][0]['vitals']['spo2'],85)
+        for change in ({'vital_spo2':None},{'vital_oxygen':'산소 공급 중'},{'vital_rr':None},{'is_peds':True}):
+            state=make(); run(state); state['vital_spo2']=99; state.update(change); run(state); self.assertFalse(release(state),change)
+        state=make(); state['vital_sbp']=50; state['vital_dbp']=30; state['vital_spo2']=99; run(state)
+        state['vital_sbp']=120; state['vital_dbp']=70; state['vital_spo2']=85; run(state)
+        state['vital_spo2']=99; _,_,notes=run(state)
+        history=next(n for n in notes if n.startswith('이전 평가 기록'))
+        self.assertIn('SpO₂ <90%',history); self.assertIn('수축기 혈압이 매우 낮습니다',history)
+        self.assertFalse(release(state)); self.assertFalse(state[name]['isolated_hypoxemia'])
+        state=make(); run(state,{'K':6.5}); state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+        state=make(); state[name]={'severity':3,'reasons':['legacy'],'required_labs':[]}; state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])

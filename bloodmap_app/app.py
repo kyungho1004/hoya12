@@ -656,14 +656,24 @@ def render_safety_lock_release(route):
     st.error(f"🔒 Safety Lock — LEVEL {record['severity']} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
     with st.expander("Safety Lock 재평가 및 해제", expanded=True):
+        if route == "home":
+            st.info("최종 통합 평가가 완료되는 활력징후 또는 보고서 탭에서 재평가 및 해제하세요.")
+            return
         if not _bloodmap_admin_authenticated():
             st.warning("관리자 로그인이 필요합니다. 아래 관리자 인증 메뉴에서 로그인하세요.")
             return
         if record.get("episodes"):
             st.caption("응급 평가 당시 입력 스냅샷 (입력 시각이며 채혈 시각 아님)")
             st.write(record["episodes"][-1])
+            st.caption("이전 응급 원인 전체 기록")
+            st.write(record.get("reasons", []))
+            st.write(record["episodes"])
         if record.get("missing_recheck_labs"):
             st.warning("기존 잠금 재확인 검사: " + ", ".join(record["missing_recheck_labs"]))
+        if record.get("release_optional_missing"):
+            st.info("원인별 재평가: 선택 미확인 항목 " + ", ".join(record["release_optional_missing"]) + " — 의료진 확인 필수, 자동 해제 아님")
+        if record.get("release_missing_vitals"):
+            st.warning("재확인 활력징후: " + ", ".join(record["release_missing_vitals"]))
         if not record.get("ready"):
             st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
         with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
@@ -3633,7 +3643,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC9 (RC8 임상 엔진 유지)_")
+        lines.append("_보고서 빌드: RC10 (RC8 응급도 기준 유지 · 잠금 재평가 개선)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
