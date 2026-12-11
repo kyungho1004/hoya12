@@ -743,6 +743,29 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     return level, reasons, contrib
 
 
+# RC10: narrow, fail-closed eligibility for clinician-reviewed isolated hypoxemia.
+def _isolated_hypoxemia_episode(reasons, clean, vitals, age):
+    from emergency_engine import number
+    if clean or not vitals.get("adult_mode") or (age is not None and age < 18):
+        return False
+    o = number(vitals.get("spo2"))
+    if o is None or not 0 <= o < 90 or vitals.get("oxygen") != "실내공기":
+        return False
+    exact = {
+        "SpO₂ <90%: 중증 저산소혈증 위험",
+        "통증 보고: 위치·발생 시간·동반 증상 확인",
+        "혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)",
+        "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요",
+        "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+        "생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.",
+        "통증 안전 경보: 현재 통증과 고위험 활력징후 동반: 즉시 응급 평가",
+        "통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음",
+    }
+    prefixes = ("핵심 검사 미평가/미확인:", "미평가/미확인:", "통증 상세 문진 미확인:")
+    return ("SpO₂ <90%: 중증 저산소혈증 위험" in reasons
+            and all(r in exact or r.startswith(prefixes) for r in reasons))
+
+
 # P0 persistent safety lock: profile-scoped session state, never a diagnosis.
 def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms):
     from datetime import datetime, timezone
@@ -755,25 +778,35 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     current = severity_of(level)
     clean, errors = sanitize_labs(labs)
     prior = int(record.get("severity", 0))
+    raw_v = vital_inputs(SimpleNamespace(session_state=state), wkey)
+    age = confirmed_age(state,wkey)
     if current >= 2:
         # Store bounded snapshots separately from current labs; never feed history into assessment.
         from safety_precision import capture_episode
-        capture_episode(record, current, clean, reasons)
+        isolated = _isolated_hypoxemia_episode(reasons, clean, raw_v, age) and not errors
+        record["isolated_hypoxemia"] = bool(isolated and (not prior or record.get("isolated_hypoxemia") is True))
+        capture_episode(record, current, clean, reasons, vitals=dict(raw_v, hr=hr, temp=temp))
         record["severity"] = max(prior, current)
         record["required_labs"] = sorted(set(record.get("required_labs", [])) | {k for k,v in clean.items() if v is not None})
-        if current >= prior:
-            record["reasons"] = list(dict.fromkeys(record.get("reasons", []) + list(reasons)))[:100]
+        # Latest causes first; include lower/equal severity episodes too.
+        record["reasons"] = list(dict.fromkeys(list(reasons) + record.get("reasons", [])))[:100]
         if not prior:
             record["started"] = datetime.now(timezone.utc).isoformat()
     if record.get("severity", 0) < 2:
         return level, reasons
-    v = vital_screen(vital_inputs(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey), hr, temp, symptoms)
+    v = vital_screen(raw_v, age, hr, temp, symptoms)
     score = number((symptoms or {}).get("pain_score"))
     record["current"] = current
     from anthropometric_guard import screen as body_screen
     from renal_guard import profile
     _, body_errors = body_screen(profile(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey))
-    record["ready"] = bool(current < 2 and v["severity"] == 0 and not v["missing"]
+    optional = {"crt", "확인된 연령"} if (record.get("isolated_hypoxemia") is True
+        and raw_v.get("adult_mode") and (age is None or age >= 18)
+        and raw_v.get("oxygen") == "실내공기" and raw_v.get("avpu") == "A"
+        and number(raw_v.get("spo2")) is not None and 94 <= number(raw_v.get("spo2")) <= 100) else set()
+    record["release_missing_vitals"] = sorted(set(v["missing"]) - optional)
+    record["release_optional_missing"] = sorted(set(v["missing"]) & optional)
+    record["ready"] = bool(current < 2 and v["severity"] == 0 and not record["release_missing_vitals"]
         and score is not None and 0 <= score <= 10 and score == int(score)
         and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
@@ -799,7 +832,8 @@ def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
     audit = list(state.get(audit_key, []))
     audit.append({"released": datetime.now(timezone.utc).isoformat(), "started": record.get("started"),
                   "severity": record["severity"], "reason": reason.strip()[:500],
-                  "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", [])})
+                  "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", []),
+                  "release_optional_missing": record.get("release_optional_missing", []), "reasons": record.get("reasons", [])})
     state[audit_key] = audit[-100:]
     state.pop(key, None)
     return True
