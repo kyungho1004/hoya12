@@ -689,6 +689,67 @@ class Regression(unittest.TestCase):
             self.assertTrue(any('현저한 혈압 상승' in n for n in notes))
             self.assertTrue(any('eGFR 산출 보류' in n for n in notes))
 
+    def test_rc6_adult_bp_triage(self):
+        from bloodmap_vital_p0 import vital_screen
+        from emergency_engine import vital_screen as legacy
+        from clinical_integration import assess_patient, severity_of
+        from types import SimpleNamespace
+        for age in (45, None):
+            for sbp, dbp, expected in ((110,70,0),(120,70,0),(110,80,0),(120,80,0),(139,89,0),(140,89,1),(139,90,1),(160,119,1),(160,120,2),(160,121,2),(180,70,2)):
+                v=dict(adult_mode=True,sbp=sbp,dbp=dbp,rr=18,crt=1.5,spo2=99,avpu='A',oxygen='실내공기')
+                with self.subTest(age=age,sbp=sbp,dbp=dbp):
+                    self.assertEqual(vital_screen(v,age,80,36.8,{})['severity'],expected)
+                    if age is not None: self.assertEqual(legacy(v,age,80,36.8,{})['severity'],expected)
+                    state=dict(age_years=age,is_peds=False,**{'vital_'+k:x for k,x in v.items() if k!='adult_mode'})
+                    level,notes,_=assess_patient({},36.8,80,{},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+                    self.assertEqual(severity_of(level),expected,notes)
+            v.update(sbp=120,dbp=70,spo2=85)
+            self.assertEqual(vital_screen(v,age,80,36.8,{})['severity'],3)
+            v.update(spo2=99,sbp=180)
+            self.assertEqual(vital_screen(v,age,80,36.8,{'chest_pain':True})['severity'],3)
+        self.assertGreaterEqual(vital_screen(dict(v,sbp=120,dbp=70),12,80,36.8,{})['severity'],1)
+
+    def test_rc7_report_reproduction(self):
+        from clinical_integration import assess_patient, severity_of, persistent_safety_lock
+        from safety_precision import action_priority
+        from types import SimpleNamespace
+        key = lambda k:k
+        for age in (None,45):
+            for score in (0,1,2,3,4,6,7,10):
+                state=dict(age_years=age,is_peds=False,vital_sbp=120,vital_dbp=70,vital_rr=18,vital_crt=1.5,vital_spo2=99,vital_avpu='A',vital_oxygen='실내공기')
+                def run(symptoms, labs=None):
+                    return assess_patient(labs or {},37.2,80,symptoms,st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+                sym={'pain_score':score}
+                level,notes,_=run(sym)
+                expected=0 if score<=3 else 1 if score<=6 else 2
+                self.assertEqual(severity_of(level),expected,notes)
+                self.assertFalse(any('수축기 혈압 상승' in n for n in notes))
+                if score<=3:
+                    self.assertFalse(any('최종 행동 지침:' in n for n in action_priority(level,notes,show_low=True)))
+                if score==2:
+                    self.assertGreaterEqual(severity_of(run(dict(sym,chest_pain=True))[0]),2)
+                    self.assertGreaterEqual(severity_of(run(dict(sym,abdominal_pain=True),{'ANC':120})[0]),2)
+                    state['vital_spo2']=85
+                    high,why,_=run(sym)
+                    self.assertEqual(severity_of(high),3)
+                    persistent_safety_lock(state,key,high,why,{},37.2,80,sym)
+                    state['vital_spo2']=99
+                    low,why,_=run(sym)
+                    self.assertEqual(severity_of(low),0)
+                    self.assertEqual(severity_of(persistent_safety_lock(state,key,low,why,{},37.2,80,sym)[0]),3)
+
+    def test_rc8_runtime_and_exact_report(self):
+        import bloodmap_vital_p0 as v, clinical_integration as c
+        from types import SimpleNamespace
+        self.assertEqual(v.TRIAGE_RUNTIME_REVISION, "RC8")
+        self.assertEqual(c.TRIAGE_RUNTIME_REVISION, "RC8")
+        state={"guest#PIN:is_peds":False}
+        key=lambda k:"guest#PIN:"+k
+        for k,x in dict(sbp="120",dbp="70",rr="18",crt="1.5",spo2="99",avpu="A",oxygen="실내공기").items(): state[key("vital_"+k)]=x
+        level,notes,_=c.assess_patient({},37.2,80,{"pain_score":2},st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+        self.assertEqual(c.severity_of(level),0,notes)
+        self.assertFalse(any("수축기 혈압 상승" in n for n in notes))
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
