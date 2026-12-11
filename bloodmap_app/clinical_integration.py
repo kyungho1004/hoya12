@@ -491,9 +491,9 @@ def plain_reasons(reasons):
 
 # RC12 provisional symptom/history screening; clinical validation required.
 HISTORY_FIELDS = (
-    ('trauma','최근 외상',('없음','있음')),
+    ('trauma','최근 다치거나 몸에 무리가 간 적',('없음','있음')),
     ('trauma_time','외상 시점',('오늘','2~7일 전','1~4주 전','1개월 이상 전')),
-    ('mechanism','손상 기전',('낙상','교통사고','충돌','압궤','기타')),
+    ('mechanism','손상 기전',('낙상','교통사고','충돌','압궤','무거운 물건 들기','무리한 운동','기타')),
     ('site','손상 부위',('머리·목','가슴','복부','등·척추','사지','여러 부위','기타')),
     ('major_trauma','큰 충격·고위험 외상',('없음','있음')),
     ('surgery','최근 수술·시술',('없음','있음')),

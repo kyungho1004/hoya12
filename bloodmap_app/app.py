@@ -1100,21 +1100,86 @@ def _pain_history_summary():
             parts.append(label + ": " + value)
     return "; ".join(parts) or "미입력"
 
-def _render_pain_history():
-    st.markdown("**통증 상세 문진**")
-    st.caption("아는 항목만 선택하세요. 현재 통증이 없어도 이전 통증을 기록할 수 있습니다. 현재 통증의 지속시간·악화 여부는 응급 평가에 반영됩니다. 응급 증상은 아래 증상 목록에도 선택하세요. 경보를 기다리거나 시간 기준까지 참지 마세요.")
-    for name, label, options in _PAIN_HISTORY:
-        st.selectbox(label, [None, *options], format_func=lambda v: "미입력 / 잘 모르겠어요" if v is None else v, key=wkey("pain_history_" + name))
+def _sync_mirrored_field(source, target):
+    st.session_state[target] = st.session_state.get(source)
 
-def _render_clinical_history():
+def _shared_select(name, label, options, route, unknown="모름 / 미입력"):
+    canonical = wkey(name)
+    key = canonical if route == "home" else wkey(name + "_vitals_mirror")
+    if route != "home":
+        st.session_state[key] = st.session_state.get(canonical)
+    return st.selectbox(label, [None, *options], format_func=lambda v: unknown if v is None else v,
+                        key=key, on_change=_sync_mirrored_field if route != "home" else None,
+                        args=(key, canonical) if route != "home" else None)
+
+def _render_pain_history(route="home"):
+    st.markdown("**통증 상세 문진**")
+    st.caption("아는 항목만 선택하세요. 응급 증상은 입력을 마칠 때까지 기다리지 마세요.")
+    for name, label, options in _PAIN_HISTORY:
+        _shared_select("pain_history_" + name, label, options, route)
+
+def _render_clinical_history(route="home"):
     from clinical_integration import HISTORY_FIELDS
-    st.caption("아는 항목만 선택하세요. 미확인은 없음이 아닙니다. 검사·측정을 기다리느라 응급 진료를 늦추지 마세요.")
-    for key, label, options in HISTORY_FIELDS:
-        st.selectbox(label, [None, *options], format_func=lambda v: "미확인" if v is None else v, key=wkey("hx_"+key))
+    st.caption("아는 항목만 선택하세요. 모름은 없음이 아닙니다.")
+    fields = {k:(label, options) for k,label,options in HISTORY_FIELDS}
+    def field(k):
+        label, options = fields[k]
+        return _shared_select("hx_"+k, label, options, route)
+    # Preserve hidden widget values on rerun; explicit negative parent clears only its details.
+    for parent, children in (("trauma", ("trauma_time","mechanism","site","major_trauma")), ("surgery", ("surgery_time","surgery_site"))):
+        answer = field(parent)
+        for child in children:
+            if answer == "있음":
+                field(child)
+            elif route == "home":
+                key = wkey("hx_"+child)
+                st.session_state[key] = None if answer == "없음" else st.session_state.get(key)
+    with st.expander("기타 병력 (약물·부동·기저질환 등)", expanded=False):
+        for k in ("anticoag","immobile","cardiac","immune","infection","allergy"):
+            field(k)
+    st.caption("심한 호흡곤란, 멈추지 않는 출혈, 새 마비 또는 의식 저하가 있으면 즉시 119에 신고하세요 (병원 안에서는 의료진 호출).")
+    with st.expander("추가 위험 증상 확인", expanded=False):
+        for k in ("syncope","sweat","breath","bleed","neuro","bladder"):
+            field(k)
 
 def _clinical_history_summary():
     from clinical_integration import HISTORY_FIELDS
     return "; ".join(label+": "+str(st.session_state.get(wkey("hx_"+key))) for key,label,options in HISTORY_FIELDS if st.session_state.get(wkey("hx_"+key)) in options) or "미확인"
+
+def _render_shared_symptoms(route):
+    st.subheader("증상 확인")
+    st.caption("해당 증상을 선택하세요. 미선택은 없음으로 확인된 것이 아닙니다.")
+    st.caption("심한 호흡곤란·의식 저하·멈추지 않는 출혈은 입력보다 즉시 119 또는 의료진 호출이 우선입니다.")
+    _shared_checkbox('sym_confusion', "깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", route)
+    _shared_checkbox('sym_dyspnea', "숨쉬기가 힘들어요 (호흡곤란)", route)
+    _shared_checkbox('sym_chest', "가슴이 아파요 (흉통)", route)
+    _shared_checkbox('sym_thunderclap', "갑자기 번개처럼 극심한 두통이 생겼어요", route)
+    _shared_checkbox('sym_visual_change', "시야가 이상하거나 물체가 두 개로 보여요", route)
+    with st.expander("추가 증상 (출혈·소화기·기타)", expanded=False):
+        _shared_checkbox('sym_hematuria', "소변에 피가 섞여 나와요 (혈뇨)", route)
+        _shared_checkbox('sym_melena', "변이 타르처럼 검고 끈적해요 (흑색변)", route)
+        _shared_checkbox('sym_hematochezia', "변에 피가 섞여 나와요 (혈변)", route)
+        _shared_checkbox('sym_petechiae', "피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", route)
+        _shared_checkbox('sym_oliguria', "평소보다 소변량이 갑자기 크게 줄었어요", route)
+        _shared_checkbox('sym_pvomit', "구토가 6시간 넘게 계속돼요", route)
+        _shared_checkbox('sym_abdominal_pain', '복통', route)
+        _shared_checkbox('sym_right_lower_abdominal_pain', '오른쪽 아랫배 통증', route)
+        _shared_checkbox('sym_severe_abdominal_pain', '심하거나 빠르게 악화되는 복통', route)
+        _shared_checkbox('sym_abdominal_distension', '복부팽만', route)
+        _shared_checkbox('sym_diarrhea', '설사', route)
+        _shared_checkbox('sym_no_stool_gas', '배변과 방귀가 모두 멈춤', route)
+        _shared_checkbox('sym_bilious_vomit', '초록색 담즙성 구토', route)
+        _shared_checkbox('sym_chills', '오한', route)
+        _shared_checkbox('sym_new_seizure', '새로 발생한 경련', route)
+        _shared_checkbox('sym_focal_weakness', '갑작스러운 한쪽 팔다리 힘 빠짐', route)
+        _shared_checkbox('sym_swallowing_difficulty', '삼키기 어려움', route)
+
+def _shared_checkbox(name, label, route):
+    canonical = wkey(name)
+    key = canonical if route == "home" else wkey(name + "_vitals_mirror")
+    if route != "home":
+        st.session_state[key] = bool(st.session_state.get(canonical, False))
+    return st.checkbox(label, key=key, on_change=_sync_mirrored_field if route != "home" else None, args=(key, canonical) if route != "home" else None)
 
 # Synchronize before either widget is instantiated on this rerun.
 _pain_key = wkey("sym_pain_score")
@@ -1123,6 +1188,7 @@ st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
 
 # Pain controls are rendered at the top of each tab, before other inputs.
 with t_home:
+    _home_final_slot = st.container()
     st.caption("환자 상태 평가 · Pain UI v4")
     from safety_precision import LOCATION_OPTIONS
     st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
@@ -1131,13 +1197,18 @@ with t_home:
         _render_pain_history()
     with st.expander("기본 병력·외상·수술·위험 증상 (선택사항)", expanded=False):
         _render_clinical_history()
+    _render_shared_symptoms("home")
 
 with t_vitals:
+    _vital_final_slot = st.container()
     st.subheader("활력징후")
     st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
     _render_pain_score(_pain_mirror_key)
-    st.caption("상세 문진은 홈에서 입력하세요. 아래는 동일 환자의 기록입니다.")
-    st.write(_pain_history_summary())
+    with st.expander("통증 상세 문진", expanded=False):
+        _render_pain_history("vitals")
+    with st.expander("기본 병력·외상·수술·위험 증상", expanded=False):
+        _render_clinical_history("vitals")
+    _render_shared_symptoms("vitals")
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -1149,8 +1220,8 @@ with t_vitals:
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
     from bloodmap_vital_p0 import render_independent_triage
-    st.caption("아래는 활력징후 단독 평가입니다. 최종 통합 응급도와 기존 잠금 상태는 이 탭 하단에 표시됩니다.")
-    render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
+    with st.expander("의료진용 활력징후 단독 평가 (최종 판정 아님)", expanded=False):
+        render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
 
 
 # [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
@@ -1227,39 +1298,17 @@ with t_home:
 
 # HOME
 with t_home:
-    # [Phase 1 UI] Plain-language labels; preserve all existing widget keys.
-    st.subheader("🚑 응급 증상 확인")
-    st.caption("현재 나타나는 증상을 모두 선택하세요. 검사 결과가 없어도 증상을 선택할 수 있습니다. 선택하지 않은 항목은 증상이 없다고 확인된 것이 아닙니다.")
-    st.caption("깨우기 어렵거나 심하게 숨이 차는 등 위급한 증상이 있으면 입력을 마칠 때까지 기다리지 말고 119에 연락하세요.")
-    st.markdown("**의식 · 호흡 · 가슴 · 머리**")
-    confusion = st.checkbox("깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", key=wkey("sym_confusion"))
-    dyspnea = st.checkbox("숨쉬기가 힘들어요 (호흡곤란)", key=wkey("sym_dyspnea"))
-    chest_pain = st.checkbox("가슴이 아파요 (흉통)", key=wkey("sym_chest"))
-    thunderclap = st.checkbox("갑자기 번개처럼 극심한 두통이 생겼어요", key=wkey("sym_thunderclap"))
-    visual_change = st.checkbox("시야가 이상하거나 물체가 두 개로 보여요", key=wkey("sym_visual_change"))
-    st.markdown("**출혈 · 피부 변화**")
-    hematuria = st.checkbox("소변에 피가 섞여 나와요 (혈뇨)", key=wkey("sym_hematuria"))
-    melena = st.checkbox("변이 타르처럼 검고 끈적해요 (흑색변)", key=wkey("sym_melena"))
-    hematochezia = st.checkbox("변에 피가 섞여 나와요 (혈변)", key=wkey("sym_hematochezia"))
-    petechiae = st.checkbox("피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", key=wkey("sym_petechiae"))
-    st.markdown("**소변 · 구토**")
-    oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
-    persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
-
-    st.markdown("**복부 · 소화기 · 추가 위험 증상**")
-    st.checkbox('복통', key=wkey("sym_abdominal_pain"))
-    st.checkbox('오른쪽 아랫배 통증', key=wkey("sym_right_lower_abdominal_pain"))
-    st.checkbox('심하거나 빠르게 악화되는 복통', key=wkey("sym_severe_abdominal_pain"))
-    st.checkbox('복부팽만', key=wkey("sym_abdominal_distension"))
-    st.checkbox('설사', key=wkey("sym_diarrhea"))
-    st.checkbox('배변과 방귀가 모두 멈춤', key=wkey("sym_no_stool_gas"))
-    st.checkbox('초록색 담즙성 구토', key=wkey("sym_bilious_vomit"))
-    st.checkbox('오한', key=wkey("sym_chills"))
-    st.checkbox('새로 발생한 경련', key=wkey("sym_new_seizure"))
-    st.checkbox('갑작스러운 한쪽 팔다리 힘 빠짐', key=wkey("sym_focal_weakness"))
-    st.checkbox('삼키기 어려움', key=wkey("sym_swallowing_difficulty"))
-
-    st.subheader("응급도 요약")
+    confusion = bool(st.session_state.get(wkey('sym_confusion'), False))
+    dyspnea = bool(st.session_state.get(wkey('sym_dyspnea'), False))
+    chest_pain = bool(st.session_state.get(wkey('sym_chest'), False))
+    thunderclap = bool(st.session_state.get(wkey('sym_thunderclap'), False))
+    visual_change = bool(st.session_state.get(wkey('sym_visual_change'), False))
+    hematuria = bool(st.session_state.get(wkey('sym_hematuria'), False))
+    melena = bool(st.session_state.get(wkey('sym_melena'), False))
+    hematochezia = bool(st.session_state.get(wkey('sym_hematochezia'), False))
+    petechiae = bool(st.session_state.get(wkey('sym_petechiae'), False))
+    oliguria = bool(st.session_state.get(wkey('sym_oliguria'), False))
+    persistent_vomit = bool(st.session_state.get(wkey('sym_pvomit'), False))
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
             ("WBC", "Ca", "K", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN", "UA", "LDH", "iCa", "Mg", "Cl", "HCO3")}
@@ -1317,27 +1366,6 @@ with t_home:
         return True
 
     _home_is_waiting = _home_waiting(level_tmp, reasons_tmp, st.session_state, wkey, labs.keys(), _home_sym)
-    if _home_is_waiting:
-        st.info("⚪ 평가 대기 — 검사 정보 미입력")
-        st.caption("혈액검사 또는 활력징후를 입력하거나 증상을 선택하세요. 현재 정보만으로 정상 여부나 응급 위험도를 판단할 수 없습니다.")
-    else:
-        from clinical_integration import plain_reasons
-        from safety_precision import action_priority, oncology_action_context
-        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
-        _home_message = "현재 상태: " + level_tmp
-        if level_tmp.startswith(("🚨", "🟧")):
-            (st.error if level_tmp.startswith("🚨") else st.warning)(_home_message)
-        else:
-            st.info(_home_message)
-        for _reason in _home_display:
-            if not _reason.startswith("미평가/미확인:"):
-                st.write("• " + _reason)
-        _missing = [r for r in _home_display if r.startswith("미평가/미확인:")]
-        if _missing:
-            with st.expander("미확인 활력징후 상세", expanded=False):
-                for _reason in _missing:
-                    st.write(_reason)
-
     st.markdown("---")
 
     sym = dict(
@@ -1372,19 +1400,10 @@ with t_home:
     if alerts:
         for msg in alerts:
             st.error(msg)
-    elif not _home_is_waiting:
-        st.caption("입력된 정보에서 추가 위험 조합이 감지되지 않았습니다. 응급상황을 배제할 수는 없습니다.")
 
     level, reasons, contrib = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
     )
-    # Retain the second evaluation and show it if its result differs.
-    if (level, reasons) != (level_tmp, reasons_tmp):
-        _message = "응급도: " + level + " — " + " · ".join(__import__("clinical_integration").plain_reasons(reasons))
-        (st.error if level.startswith("🚨") else st.warning if level.startswith("🟧") else st.info)(_message)
-
-    render_safety_lock_release("home")
-
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     with st.expander("💬 피드백(앱 개선 제안/오류 신고)", expanded=False):
@@ -3454,14 +3473,24 @@ with t_report:
             _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
             with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
                 st.code("\n".join(_diag_lines))
-    # RC9: share the report's final evaluated result, without a new assessment or lock write.
-    with t_vitals:
-        st.markdown("### 최종 통합 응급도 (보고서·QR 동일)")
-        (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
-        for _shared_reason in reasons:
-            if _shared_reason.startswith(("현재 독립 평가:", "Safety Lock:", "최종 행동 지침:")):
-                st.write(_shared_reason)
-        render_safety_lock_release("vitals", _report_recheck)
+    # RC13: one final integrated result, shared by both patient entry routes.
+    from safety_precision import action_priority, oncology_action_context
+    _shared_actions = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
+    for _slot, _route in ((_home_final_slot, "home"), (_vital_final_slot, "vitals")):
+        with _slot:
+            st.markdown("### 최종 응급도 (보고서·QR 동일)")
+            (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
+            for _reason in _shared_actions:
+                if _reason.startswith("최종 행동 지침:"):
+                    st.write(_reason)
+            st.caption("미측정·미확인 항목은 정상으로 판단하지 않습니다.")
+            if any(r.startswith("Safety Lock:") for r in reasons):
+                st.caption("이전 응급 경보가 유지됩니다. 의료진 재평가가 필요합니다.")
+            with st.expander("의료진용 판정 근거 및 응급 경보 관리", expanded=False):
+                for _reason in _shared_actions:
+                    if not _reason.startswith("최종 행동 지침:"):
+                        st.write(_reason)
+                render_safety_lock_release(_route, _report_recheck)
     render_safety_lock_release("report", _report_recheck)
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
@@ -3705,7 +3734,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC12 (RC11 유지 · 병력 및 증상 통합 선별)_")
+        lines.append("_보고서 빌드: RC13 (RC12 유지 · 환자용 통합 응급도 및 문진 접근성)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
