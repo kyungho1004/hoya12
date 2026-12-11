@@ -48,7 +48,7 @@ def render_vitals(st,wkey):
     st.selectbox("현재 산소 공급 여부",["미확인","실내공기","산소 공급 중"],key=wkey("vital_oxygen"),help="산소 치료를 받지 않고 있다면 실내공기를 선택하세요. 처방된 산소를 임의로 중단하지 마세요.")
     avpu_labels = {"미확인":"미확인 / 잘 모르겠음", "A":"A — 깨어 있고 평소처럼 반응함", "V":"V — 불러야 반응함", "P":"P — 의료진 확인: 통증에만 반응함", "U":"U — 반응 없음"}
     st.selectbox("의식 및 반응 상태 (AVPU)",list(avpu_labels),key=wkey("vital_avpu"),format_func=avpu_labels.__getitem__,help="통증 자극을 직접 시행하지 마세요. 새로 발생한 의식 저하나 반응 없음은 병원 밖에서는 즉시 119 신고, 병원 안에서는 즉시 의료진 호출이 필요합니다.")
-    with st.expander("손톱을 눌렀다 뗀 뒤 색이 돌아오는 시간 (선택)"):
+    with st.expander("추가 관류 평가 (CRT, 선택)"):
         st.text_input("손톱 색이 돌아오는 시간 (CRT, 초)",key=wkey("vital_crt"),placeholder="예: 1.5",help="따뜻한 환경에서 손톱을 약 5초간 눌렀다가 떼고 원래 색으로 돌아오는 시간을 측정하세요. 확인하기 어렵다면 빈칸으로 두세요.")
         st.caption("추위, 조명, 매니큐어 등에 영향을 받습니다. 정상처럼 보여도 쇼크를 배제할 수 없습니다.")
     with st.expander("신생아·소아 전문 참고치 (선택)"):

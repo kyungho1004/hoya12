@@ -635,6 +635,25 @@ def pediatric_observation_status(state, wkey, key):
     return '있음' if state.get(wkey(key)) is True else '미확인'
 
 
+def pediatric_report_summary(state, wkey):
+    """Read current profile inputs, not cached UI text or unvalidated scores."""
+    from renal_guard import confirmed_age
+    age = confirmed_age(state, wkey)
+    if not (age < 18 if age is not None else state.get(wkey('is_peds')) is True):
+        return ''
+    get = lambda k: state.get(wkey(k))
+    parts = []
+    for key, label in (('p_nasal','콧물'),('p_cough','기침'),('p_stool','설사'),('p_fever','발열'),('p_eye','눈꼽/결막'),('p_constipation','변비'),('p_sputum','가래'),('p_wheeze','쌕쌕거림'),('p_duration','지속일수'),('p_max_temp','최고 체온(℃)'),('p_triage_oncology','항암/면역저하')):
+        value = get(key)
+        if value not in (None, '', '없음', '선택 안 함', '모름/미확인'):
+            parts.append(f'{label}:{value}')
+    for key,label in (('p_oliguria','소변량 급감'),('p_pvomit','지속 구토'),('p_petechiae','점상출혈'),('p_abd_pain','복통'),('p_ear_pain','귀 통증'),('p_rash','발진'),('p_hives','두드러기/알레르기'),('p_migraine','편두통 의심 증상'),('p_hfmd','수족구 의심 증상'),('p_red_seizure','경련/의식저하'),('p_red_blood','혈변/검은변'),('p_red_night','야간 악화'),('p_red_dehyd','탈수 의심')):
+        if get(key) is True: parts.append(label)
+    for key,label,_ in PED_OBSERVATIONS:
+        parts.append(f'{label}:{pediatric_observation_status(state,wkey,key)}')
+    return '; '.join(parts) + ' — 일반 증상 미선택은 부재 확정 아님'
+
+
 def pediatric_observation_screen(state, wkey, labs, temp):
     from renal_guard import confirmed_age
     from emergency_engine import assess_pediatric, number
