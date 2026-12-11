@@ -752,13 +752,13 @@ class Regression(unittest.TestCase):
 
     def test_rc9_shared_final_display(self):
         tree = ast.parse((ROOT / "app.py").read_text())
-        blocks = [n for n in ast.walk(tree) if isinstance(n, ast.With) and any(isinstance(i.context_expr, ast.Name) and i.context_expr.id == "t_vitals" for i in n.items)]
-        shared = [n for n in blocks if "최종 통합 응급도 (보고서·QR 동일)" in ast.unparse(n)]
+        shared = [n for n in ast.walk(tree) if isinstance(n, ast.For) and "최종 응급도 (보고서·QR 동일)" in ast.unparse(n)]
         self.assertEqual(len(shared), 1)
         src = ast.unparse(shared[0])
         self.assertIn("str(level)", src)
-        self.assertIn("in reasons", src)
-        self.assertIn("render_safety_lock_release('vitals', _report_recheck)", src)
+        self.assertIn("_home_final_slot", src)
+        self.assertIn("_vital_final_slot", src)
+        self.assertIn("render_safety_lock_release(_route, _report_recheck)", src)
         self.assertNotIn("emergency_level(", src)
         self.assertNotIn("persistent_safety_lock(", src)
 
