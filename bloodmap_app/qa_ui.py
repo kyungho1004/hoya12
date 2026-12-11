@@ -85,6 +85,17 @@ class UIRegression(unittest.TestCase):
         self.assertIn('ATRA', self.report())
         self.assertIn('Arsenic Trioxide', self.report())
 
+    def test_rc5_report_layout(self):
+        self.adult(spo2=85)
+        report = self.report()
+        body, qr = report.split('병원 전달용 텍스트', 1)
+        self.assertIn('LEVEL 3', body)
+        self.assertIn('119', body)
+        self.assertIn('### 평가 제한 사항', body)
+        self.assertEqual(body.count('현재 독립 평가:'), 1)
+        self.assertTrue(qr.split('\n', 1)[1].startswith('응급도:'))
+        self.assertTrue(any('전체 보고서 / 의료진용 상세 평가' == e.label for e in self.at.expander))
+
     def test_normal_adult(self):
         self.adult()
         self.independent_level(0)
