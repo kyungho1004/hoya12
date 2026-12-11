@@ -3464,7 +3464,7 @@ with t_report:
         st.code(qr_text, language="text")
         qr_png = _qr_image_bytes(qr_text)
         if qr_png:
-            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width="content")
+            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width=320)
             st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
         else:
             st.info("QR 생성 실패(용량 초과 또는 라이브러리 오류 가능). 위 전체 텍스트를 공유하세요.")
