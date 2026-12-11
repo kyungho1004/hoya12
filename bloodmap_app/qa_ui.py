@@ -193,7 +193,10 @@ class UIRegression(unittest.TestCase):
     def test_pain_score_and_hard_stop(self):
         self.adult()
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
-        self.assertIn('- 통증 정도: 미입력', self.report())
+        self.assertNotIn('통증 정도: 미입력', self.report())
+        self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
         for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
             self.select('sym_pain_score', score)
             self.run_app()
@@ -216,7 +219,10 @@ class UIRegression(unittest.TestCase):
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
         self.adult()
         self.assert_limited_report()
-        self.assertIn('- 통증 정도: 미입력', self.report())
+        self.assertNotIn('통증 정도: 미입력', self.report())
+        self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
 
     def test_pain_two_way_sync(self):
         self.adult()
@@ -249,7 +255,10 @@ class UIRegression(unittest.TestCase):
         self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3 —')
         self.switch_profile('QA_HISTORY_B#7332')
         self.assertIsNone(self.widget('selectbox', 'pain_history_onset').value)
-        self.assertIn('- 통증 상세: 미입력', self.report())
+        self.assertNotIn('통증 상세:', self.report())
+        self.assertNotIn('언제부터 아팠나요?: 오늘', self.report())
+        self.assertNotIn('한 번 아플 때 얼마나 지속되나요?: 수분', self.report())
+        self.assertNotIn('가장 아픈 위치: 복부', self.report())
 
 if __name__ == '__main__':
     ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
