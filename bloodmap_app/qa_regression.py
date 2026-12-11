@@ -571,6 +571,25 @@ class Regression(unittest.TestCase):
         self.assertIn('의료진을 호출', action_priority(LABELS[3], old, inside)[0])
         self.assertNotIn('119', action_priority(LABELS[3], old, inside)[0])
 
+    def test_calcium_validation_contract(self):
+        from data_integrity_guard import calcium_normalize, calcium_pair_status
+        from patient_summary import summarize
+        self.assertAlmostEqual(calcium_normalize(1.18,'mmol/L',analyte='Ca')['value'],4.729204)
+        self.assertAlmostEqual(calcium_normalize(5.5,'mg/dL',analyte='iCa')['value'],5.5/4.0078)
+        self.assertEqual(calcium_normalize(2.36,'mEq/L',analyte='iCa')['value'],1.18)
+        self.assertEqual(calcium_normalize(5.5,None,analyte='iCa')['status'],'HOLD_UNIT')
+        for raw in (True, -1, 'NaN', 'Inf', '<5'):
+            self.assertEqual(calcium_normalize(raw,'mg/dL',analyte='Ca')['status'],'INVALID')
+        self.assertEqual(calcium_normalize(0,'mg/dL',analyte='Ca')['value'],0)
+        self.assertEqual(calcium_normalize(None,'mg/dL',analyte='Ca')['status'],'MISSING')
+        self.assertEqual(calcium_pair_status(8.7,3),'POSSIBLE_DISCORDANCE')
+        self.assertEqual(calcium_pair_status(8.7,3,comparable=True),'DISCORDANCE_CANDIDATE')
+        self.assertEqual(calcium_pair_status(8.7,3,comparable=False),'NOT_COMPARABLE')
+        self.assertEqual(calcium_pair_status(9.1,1.18),'NO_EXCESS_DETECTED')
+        self.assertEqual(calcium_pair_status(4.0078,1),'NO_EXCESS_DETECTED')
+        self.assertEqual(calcium_pair_status(6.5,None),'MISSING')
+        self.assertEqual(summarize({}, {'Ca':0}, ['Ca'], lambda *_:'')['판정 보류'], ['Ca'])
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])

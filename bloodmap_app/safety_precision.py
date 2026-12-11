@@ -21,7 +21,7 @@ def verify_release(root):
     result = {'release': 'Clinical Precision 2.0 / phase 3b', 'ok': False, 'modules': {}}
     try:
         manifest = json.loads((root / 'clinical_release.json').read_text(encoding='utf-8'))
-        required = {'app.py','clinical_integration.py','special_tests.py','emergency_engine.py','bloodmap_vital_p0.py','renal_guard.py','safety_precision.py','patient_summary.py','lab_trend.py'}
+        required = {'app.py','clinical_integration.py','special_tests.py','emergency_engine.py','bloodmap_vital_p0.py','renal_guard.py','safety_precision.py','patient_summary.py','lab_trend.py','data_integrity_guard.py'}
         if manifest.get('release') != result['release'] or set(manifest['sha256']) != required:
             raise ValueError('manifest inventory')
         for name, expected in manifest['sha256'].items():
