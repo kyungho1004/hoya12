@@ -489,6 +489,79 @@ def plain_reasons(reasons):
     return result
 
 
+# RC12 provisional symptom/history screening; clinical validation required.
+HISTORY_FIELDS = (
+    ('trauma','최근 외상',('없음','있음')),
+    ('trauma_time','외상 시점',('오늘','2~7일 전','1~4주 전','1개월 이상 전')),
+    ('mechanism','손상 기전',('낙상','교통사고','충돌','압궤','기타')),
+    ('site','손상 부위',('머리·목','가슴','복부','등·척추','사지','여러 부위','기타')),
+    ('major_trauma','큰 충격·고위험 외상',('없음','있음')),
+    ('surgery','최근 수술·시술',('없음','있음')),
+    ('surgery_time','수술·시술 시점',('오늘','2~7일 전','1~4주 전','1개월 이상 전')),
+    ('surgery_site','수술·시술 부위',('머리·목','가슴','복부','척추','사지','기타')),
+    ('anticoag','항응고제·항혈소판제 복용',('없음','있음')),
+    ('immobile','최근 장기간 움직이지 못함',('없음','있음')),
+    ('cardiac','심혈관질환 병력',('없음','있음')),
+    ('immune','면역저하·항암치료',('없음','있음')),
+    ('infection','최근 감염·입원',('없음','있음')),
+    ('allergy','약물·기타 알레르기 병력',('없음','있음')),
+    ('syncope','현재 또는 이번 증상 중 실신',('없음','있음')),
+    ('sweat','현재 식은땀·창백',('없음','있음')),
+    ('breath','현재 심한 호흡곤란',('없음','있음')),
+    ('bleed','현재 멈추지 않는 심한 출혈',('없음','있음')),
+    ('neuro','현재 새로 발생한 마비·감각 이상',('없음','있음')),
+    ('bladder','새로 발생한 배뇨·배변 조절 장애',('없음','있음')),
+)
+
+def history_screen(state, wkey, symptoms, pain, temp):
+    from emergency_engine import number
+    h = {k: state.get(wkey('hx_'+k)) for k,_,_ in HISTORY_FIELDS}
+    yes = lambda k: h.get(k) == '있음'
+    n, notes = 0, []
+    def add(level, message):
+        nonlocal n
+        n = max(n, level)
+        notes.append('병력·증상 통합: '+message)
+    score = number(symptoms.get('pain_score'))
+    active = score is not None and 0 < score <= 10
+    loc = pain.get('location') if active else None
+    chest = loc == '가슴' or symptoms.get('chest_pain') is True
+    back = loc == '등·허리'
+    abd = loc == '복부' or symptoms.get('abdominal_pain') is True
+    radiation = pain.get('radiation') if active else None
+    sudden = active and pain.get('start') == '갑자기'
+    pleuritic = active and pain.get('worse') == '호흡·기침'
+    t = number(temp)
+    fever = t is not None and 38 <= t <= 45
+    if any(yes(k) for k in ('breath','bleed','neuro')):
+        add(3,'심한 호흡곤란·심한 출혈·새 신경학적 이상 중 확인된 위험 증상: 즉시 응급 평가')
+    if yes('syncope'):
+        add(3 if chest or back or abd or yes('trauma') else 2,'이번 증상 중 실신: 즉시 응급 평가')
+    if yes('major_trauma'):
+        add(3,'고위험 외상: 즉시 응급 평가')
+    if yes('trauma'):
+        if h['site'] in ('머리·목','가슴','복부','등·척추','여러 부위') and (active or yes('anticoag')):
+            add(2,'외상 후 통증 또는 출혈 위험: 내부 손상 감별 필요')
+        elif active: add(1,'외상 후 통증: 대면 진찰 필요')
+    if yes('surgery') and (fever or chest or symptoms.get('dyspnea') is True or (active and score >= 7)):
+        add(2,'수술·시술력과 발열/흉통/호흡곤란/심한 통증: 수술 시점 및 합병증 확인')
+    if (yes('immobile') or yes('surgery')) and (pleuritic or symptoms.get('dyspnea') is True):
+        add(2,'부동·수술력과 호흡 관련 증상: 혈전색전증 등 감별 필요')
+    if yes('immune') and fever: add(2,'면역저하와 발열: 즉시 치료팀 연락 및 응급 평가')
+    if chest and sudden and radiation == '예 — 등':
+        add(2,'갑작스러운 흉통과 등 방사통: 급성 대동맥증후군 등 감별 필요')
+    if chest and yes('sweat'): add(2,'흉통과 식은땀·창백: 급성 심혈관질환 감별 필요')
+    if abd and radiation == '예 — 등':
+        add(2 if sudden and score >= 7 else 1,'복통과 등 방사통: 복부·혈관 질환 감별, 신속한 대면 진찰 필요')
+    if pleuritic and (chest or back or abd):
+        add(1,'호흡·기침 연관 통증: 흉벽·흉막·복부 원인 감별 필요')
+    if back and fever and active and score >= 7:
+        add(2,'고열과 심한 등·허리 통증: 감염성 척추·흉부 질환 등 감별 필요')
+    if back and yes('bladder'): add(2,'등·허리 통증과 새 배뇨·배변 장애: 척추 신경 압박 감별 필요')
+    if active and pain.get('onset') == '방금' and pain.get('duration') in ('1시간 이상','30분~1시간'):
+        notes.append('문진 재확인: 발생 시점과 한 번의 지속시간이 상충할 수 있음 — 응급 평가 지연 금지')
+    return n, notes
+
 def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vital_severity=0):
     """Provisional conservative triage policy; not a validated duration cutoff.
     Duration describes one episode, not elapsed time since onset.
@@ -623,6 +696,10 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     notes.extend(ped_notes)
     notes.extend(result.get('notes', []))
     history = {k: state.get(wkey('pain_history_'+k)) for k in ('onset','duration','start','location','pattern','trend')}
+    history.update({k: state.get(wkey('pain_history_'+k)) for k in ('worse','relief','radiation')})
+    hx_floor, hx_notes = history_screen(state, wkey, symptoms, history, temp)
+    n = max(n, hx_floor)
+    notes.extend(hx_notes)
     pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
     n = max(n, pain_floor)
     notes.extend(pain_notes)
@@ -773,7 +850,7 @@ def _lock_input_digest(state, wkey):
     import hashlib, json
     prefix = wkey("")
     global_keys = {"key", "onco_group", "onco_disease", "chemo_keys"}
-    clinical_prefixes = ("vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
+    clinical_prefixes = ("hx_", "vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
     lab_names = {"K","Na","Ca","iCa","Mg","P","Cl","HCO3","ANC","Hb","PLT","Glu","WBC","CRP","Cr","BUN","AST","ALT","T.B","T.P","Alb","UA","LDH"}
     values = {}
     for k in state.keys():

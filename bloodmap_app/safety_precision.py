@@ -64,6 +64,8 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
     out = []
     if n >= 2 or (show_low and n == 1):
         out.append('최종 행동 지침: ' + location_action(level, location, oncology=oncology))
+    if n == 1 and show_low and any(r.startswith('병력·증상 통합:') for r in reasons):
+        out[0] = '최종 행동 지침: 신속히 대면 진찰을 받으세요. 증상이 악화되거나 실신·심한 호흡곤란이 생기면 즉시 응급 평가를 받으세요.' if location != LOCATION_OPTIONS[2] else '최종 행동 지침: 담당 의료진에게 신속히 알리고 대면 평가를 받으세요.'
     for r in reasons:
         if r.startswith('최종 행동 지침:'):
             continue
