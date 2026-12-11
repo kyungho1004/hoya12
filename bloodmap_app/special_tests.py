@@ -34,6 +34,7 @@ def critical_inputs(raw=False, *, state=None):
     return result
 
 def _valid_value(k, value):
+    if isinstance(value, bool): return False
     if k == "base_excess":
         from math import isfinite
         try: return isfinite(float(value))
@@ -66,6 +67,14 @@ BANDS = {'inr':(.8,1.2), 'aptt':(20,40), 'fib':(150,400),
 
 
 def reference_caption(k):
+    if k in ('urine_protein','urine_blood','urine_wbc','urine_nitrite','urine_ketone','urine_glucose'):
+        return '일반적인 정성검사 참고범위: 음성 (-); 검사법·검사실 기준 우선, 음성만으로 질환 배제 불가'
+    if k == 'troponin':
+        return '참고범위: 검사법별 99백분위 상한 및 단위 확인 (고정 범위 미설정)'
+    if k == 'dd':
+        return '참고범위: 검사실 상한과 FEU/DDU 단위 확인 (고정 범위 미설정)'
+    if k == 'gas_ph':
+        return '동맥혈 간이 참고범위: 7.35 ~ 7.45; 검체 종류·검사실 기준 우선, 정상 확정 아님'
     if k not in BANDS:
         return '참고범위: 검사법·연령·검사실 기준 확인 (고정 범위 미설정)'
     lo, hi = BANDS[k]
@@ -73,6 +82,7 @@ def reference_caption(k):
     return f'간이 선별 참고범위: {span} (검사실 기준 우선; 정상 확정 아님)'
 
 def value_note(k, n):
+    if k == 'gas_ph': return '검체 종류별 참고범위 및 산염기 평가 확인'
     if k not in BANDS: return '검사실 참고범위 확인'
     lo, hi = BANDS[k]
     if n < lo: return '감소 가능 — 연령·검사법·검사실 기준 확인'

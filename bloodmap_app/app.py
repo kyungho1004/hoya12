@@ -539,8 +539,11 @@ def normalize_platelet(raw, unit):
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     import clinical_integration as _ci
     from clinical_integration import assess_patient, persistent_safety_lock, severity_of, LABELS
-    level, reasons, contrib = assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
-                          get_weights=get_weights, _trace=_trace)
+    try:
+        level, reasons, contrib = assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
+                              get_weights=get_weights, _trace=_trace)
+    except Exception:
+        level, reasons, contrib = LABELS[2], ["임상 평가 엔진 오류: 정상 판정 불가; 의료진 확인 및 관리자 점검 필요"], []
     # Verify the actual runtime modules before applying the persistent lock.
     try:
         import special_tests as _active_special
@@ -576,6 +579,10 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     except Exception:
         level = LABELS[max(3, severity_of(level))]
         reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
+        _failed_lock = dict(st.session_state.get(wkey("persistent_safety_lock_v1")) or {})
+        if _failed_lock:
+            _failed_lock["ready"] = False
+            st.session_state[wkey("persistent_safety_lock_v1")] = _failed_lock
     # RC2 import diagnostic: log module metadata only, never patient/session data.
     try:
         from safety_precision import action_priority, independent_reason, oncology_action_context
@@ -648,7 +655,7 @@ def _bloodmap_admin_login():
     return False
 
 
-def render_safety_lock_release(route):
+def render_safety_lock_release(route, recheck=None):
     from clinical_integration import release_persistent_safety_lock
     record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
     if record.get("severity", 0) < 2:
@@ -678,7 +685,7 @@ def render_safety_lock_release(route):
             st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
         with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
             confirmed = st.checkbox("의료진이 기존 응급 원인과 재측정 결과를 확인했으며 경보 해제를 안내했습니다.")
-            reason = st.text_input("재평가/입력 정정 및 해제 근거", max_chars=500)
+            reason = st.text_input("재평가/입력 정정 및 해제 근거", max_chars=500, help="전체 보고서에 포함됩니다. 이름·등록번호 등 개인정보를 입력하지 마세요.")
             release_password = st.text_input("잠금 해제 재인증 (관리자 비밀번호)", type="password")
             submitted = st.form_submit_button("재평가 후 잠금 해제", disabled=not record.get("ready", False))
         if submitted:
@@ -690,10 +697,24 @@ def render_safety_lock_release(route):
             if not (_bloodmap_admin_authenticated() and isinstance(_release_secret, str) and _release_secret and release_password and _release_hmac.compare_digest(release_password.encode("utf-8"), _release_secret.encode("utf-8"))):
                 st.error("관리자 재인증에 실패했습니다.")
                 return
+            # Re-run the full integrated assessment (including special tests and integrity).
+            # The callback is local to this rerun; never reuse cached patient arguments across reruns.
+            try:
+                if not callable(recheck):
+                    raise RuntimeError("missing current assessment")
+                from clinical_integration import _lock_input_digest
+                if record.get("input_digest") != _lock_input_digest(st.session_state, wkey):
+                    raise RuntimeError("inputs changed")
+                _, fresh_reasons, _ = recheck()
+                if any("Safety Lock 처리 오류" in r for r in fresh_reasons):
+                    raise RuntimeError("lock evaluation failed")
+            except Exception:
+                st.error("최신 입력 재평가 실패 또는 변경 감지: 잠금 유지. 다시 평가하세요.")
+                return
             if release_persistent_safety_lock(st.session_state, wkey, confirmed=confirmed, reason=reason):
                 st.rerun()
             else:
-                st.warning("의료진 확인 및 해제 근거가 필요합니다.")
+                st.warning("의료진 확인 및 해제 근거 또는 최신 재평가 조건을 확인하세요.")
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
@@ -1754,7 +1775,7 @@ LAB_DISPLAY_EXTRA = {"K": (3.5, 5.5), "iCa": (1.12, 1.32), "Mg": (1.7, 2.4),
                      "Cl": (98, 107), "HCO3": (22, 29)}
 
 def lab_reference_caption(abbr, is_peds, age):
-    if age is None or age < 1:
+    if age is None or age < 1 or (age < 18) != bool(is_peds):
         return "참고범위: 연령별 검사실 기준 확인 (간이 범위 적용 보류)"
     rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
     if rng is None:
@@ -1762,19 +1783,21 @@ def lab_reference_caption(abbr, is_peds, age):
     lo, hi = rng
     # K=5.5 is the existing warning boundary, not a normal inclusive upper limit.
     upper = f"< {hi:g}" if abbr == "K" else f"{hi:g}"
-    return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (검사실 기준 우선)"
+    return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (연령·성별·검사실 기준 우선; 정상 확정 아님)"
 
 def lab_display_status(abbr, value, is_peds, age):
     """Display only; never changes clinical severity or validated values."""
     import math
     if value is None or value == "":
         return "미입력 또는 입력 확인 필요 — 판정 보류"
+    if isinstance(value, bool):
+        return "입력 확인 필요 — 판정 보류"
     try:
         n = float(value)
         if not math.isfinite(n) or n < 0: raise ValueError()
     except (TypeError, ValueError, OverflowError):
         return "입력 확인 필요 — 판정 보류"
-    if age is None or age < 1:
+    if age is None or age < 1 or (age < 18) != bool(is_peds):
         return ("참고범위 판정 보류 — 독립 응급 경보 별도 확인" if abbr in ("Ca", "P", "Hb", "AST", "ALT") else "연령별 기준 확인 — 판정 보류")
     if abbr == "LDH" and n < 100:
         return "낮을 가능성 — 단위·검사실 기준 확인"
@@ -3144,6 +3167,18 @@ def _report_reasons(reasons):
     return out
 
 
+def _released_lock_history(state, key):
+    """Report-only, profile-scoped; never contributes to current severity."""
+    records = state.get(key("persistent_safety_lock_audit_v1"), []) or []
+    lines = []
+    for item in records[-5:]:
+        prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
+        causes = _report_reasons([prefix + " / ".join(item.get("reasons", []))])[0][len(prefix):]
+        if causes == "기존 경보 기록 보존 — 잠금 유지": causes = "원본 감사 기록 참조"
+        lines.append(f"해제된 경보 LEVEL {item.get('severity')} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
+    return lines
+
+
 def _report_partition(reasons):
     """Presentation only: unknown reasons remain visible, never discarded."""
     current, limits, history = [], [], []
@@ -3260,6 +3295,8 @@ def _build_hospital_summary(triage):
     risk_line = " · ".join(dict.fromkeys(r for r in triage_reasons if not r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"))) or "입력 정보에 따른 제한적 평가"
     if any(r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):") for r in triage_reasons):
         risk_line += " · 이전 경보 상세는 전체 보고서 참조 (잠금 유지)"
+    if st.session_state.get(wkey("persistent_safety_lock_audit_v1")):
+        risk_line += " · 해제된 과거 응급 경보 이력은 전체 보고서 참조 (현재 판정과 별개)"
     from emergency_engine import number, coagulation_screen
     # P0 QR hotfix: use the same module instance as the special-test UI.
     _critical_reader = getattr(_sp, "critical_inputs", None)
@@ -3347,37 +3384,39 @@ with t_report:
         '삼키기 어려움': st.session_state.get(wkey("sym_swallowing_difficulty"), False),
     }
     _report_trace = {} if _synthetic_profile else None
-    level, reasons, contrib = emergency_level(
-        labs or {},
-        temp,
-        hr,
-        {
-            "hematuria": sym_map["혈뇨"],
-            "melena": sym_map["흑색변"],
-            "hematochezia": sym_map["혈변"],
-            "chest_pain": sym_map["흉통"],
-            "dyspnea": sym_map["호흡곤란"],
-            "confusion": sym_map["의식저하"],
-            "oliguria": sym_map["소변량 급감"],
-            "persistent_vomit": sym_map["지속 구토"],
-            "petechiae": sym_map["점상출혈"],
-            "thunderclap": sym_map["번개치는 듯한 두통"],
-            "visual_change": sym_map["시야 이상/복시/암점"],
-            'pain_score': st.session_state.get(wkey("sym_pain_score")),
-            'abdominal_pain': sym_map['복통'],
-            'right_lower_abdominal_pain': sym_map['오른쪽 아랫배 통증'],
-            'severe_abdominal_pain': sym_map['심하거나 빠르게 악화되는 복통'],
-            'abdominal_distension': sym_map['복부팽만'],
-            'diarrhea': sym_map['설사'],
-            'no_stool_gas': sym_map['배변과 방귀가 모두 멈춤'],
-            'bilious_vomit': sym_map['초록색 담즙성 구토'],
-            'chills': sym_map['오한'],
-            'new_seizure': sym_map['새로 발생한 경련'],
-            'focal_weakness': sym_map['갑작스러운 한쪽 팔다리 힘 빠짐'],
-            'swallowing_difficulty': sym_map['삼키기 어려움'],
-        },
-        _trace=_report_trace,
-    )
+    def _report_recheck():
+        return emergency_level(
+            labs or {},
+            temp,
+            hr,
+            {
+                "hematuria": sym_map["혈뇨"],
+                "melena": sym_map["흑색변"],
+                "hematochezia": sym_map["혈변"],
+                "chest_pain": sym_map["흉통"],
+                "dyspnea": sym_map["호흡곤란"],
+                "confusion": sym_map["의식저하"],
+                "oliguria": sym_map["소변량 급감"],
+                "persistent_vomit": sym_map["지속 구토"],
+                "petechiae": sym_map["점상출혈"],
+                "thunderclap": sym_map["번개치는 듯한 두통"],
+                "visual_change": sym_map["시야 이상/복시/암점"],
+                'pain_score': st.session_state.get(wkey("sym_pain_score")),
+                'abdominal_pain': sym_map['복통'],
+                'right_lower_abdominal_pain': sym_map['오른쪽 아랫배 통증'],
+                'severe_abdominal_pain': sym_map['심하거나 빠르게 악화되는 복통'],
+                'abdominal_distension': sym_map['복부팽만'],
+                'diarrhea': sym_map['설사'],
+                'no_stool_gas': sym_map['배변과 방귀가 모두 멈춤'],
+                'bilious_vomit': sym_map['초록색 담즙성 구토'],
+                'chills': sym_map['오한'],
+                'new_seizure': sym_map['새로 발생한 경련'],
+                'focal_weakness': sym_map['갑작스러운 한쪽 팔다리 힘 빠짐'],
+                'swallowing_difficulty': sym_map['삼키기 어려움'],
+            },
+            _trace=_report_trace,
+        )
+    level, reasons, contrib = _report_recheck()
 
     from clinical_integration import severity_of
     if _synthetic_profile and st.session_state.get('__synthetic_profile') == _synthetic_profile:
@@ -3409,8 +3448,8 @@ with t_report:
         for _shared_reason in reasons:
             if _shared_reason.startswith(("현재 독립 평가:", "Safety Lock:", "최종 행동 지침:")):
                 st.write(_shared_reason)
-        render_safety_lock_release("vitals")
-    render_safety_lock_release("report")
+        render_safety_lock_release("vitals", _report_recheck)
+    render_safety_lock_release("report", _report_recheck)
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
     from safety_precision import location_action, action_priority, oncology_action_context
@@ -3636,6 +3675,10 @@ with t_report:
         _preview_reasons = _report_reasons(action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)))
         _preview_vitals = _report_vitals(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{}))
         _report_preview(level, _preview_reasons, _preview_vitals, st.session_state.get(wkey("sym_pain_score")), _pain_history_summary())
+        _released_history = _released_lock_history(st.session_state, wkey)
+        if _released_history:
+            with st.expander("해제된 응급 경보 이력 (현재 판정과 별개 · 최근 5건)"):
+                for entry in _released_history: st.text(entry)
         st.markdown("### 🏥 병원 전달용 요약 + QR")
         qr_text = _build_hospital_summary((level, reasons, contrib))
         with st.expander("병원 전달용 텍스트 보기", expanded=False):
@@ -3649,7 +3692,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC10.2 (RC8 응급도 기준 유지 · 원인별 잠금 재평가 개선)_")
+        lines.append("_보고서 빌드: RC11 (RC8 응급도 기준 유지 · 해제 직전 재검증 및 이력 표시)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
@@ -3685,6 +3728,9 @@ with t_report:
         if _history:
             lines.append("\n### 이전 응급 경보 기록")
             lines.extend(f"- {reason}" for reason in _history)
+        if _released_history:
+            lines.append("\n### 해제된 응급 경보 이력 (현재 판정과 별개 · 최근 5건)")
+            lines.extend(f"- {entry}" for entry in _released_history)
         lines.append("\n### 의료진용 상세 평가")
         _shown = set(_preview_reasons)
         for reason in _report_reasons(reasons):

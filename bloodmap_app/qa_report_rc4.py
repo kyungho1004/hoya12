@@ -6,7 +6,7 @@ from bloodmap_vital_p0 import vital_screen
 
 # Exercise actual app helpers without starting Streamlit or touching patient state.
 source = ast.parse(Path(__file__).with_name('app.py').read_text())
-helpers = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in {'_report_present','_report_vitals','_report_renal','_report_reasons'}]
+helpers = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in {'_report_present','_report_vitals','_report_renal','_report_reasons','_released_lock_history'}]
 exec(compile(ast.Module(body=helpers,type_ignores=[]), 'app.py', 'exec'))
 
 class ReportQA(unittest.TestCase):
@@ -43,4 +43,12 @@ class ReportQA(unittest.TestCase):
         self.assertEqual(_report_reasons(original),[prefix+severe+' / '+unknown,*original[1:]])
         self.assertEqual(original[0],raw)
         self.assertEqual(_report_reasons([prefix+bp]),[prefix+'기존 경보 기록 보존 — 잠금 유지'])
+    def test_released_history_profile(self):
+        a=lambda k:'A:'+k; b=lambda k:'B:'+k
+        record={'severity':3,'started':'t1','released':'t2','reason':'review','reasons':['SpO₂ <90%: 중증 저산소혈증 위험']}
+        state={a('persistent_safety_lock_audit_v1'):[record]}
+        self.assertIn('SpO₂ <90%',_released_lock_history(state,a)[0])
+        self.assertIn('review',_released_lock_history(state,a)[0])
+        self.assertEqual(_released_lock_history(state,b),[])
+        self.assertEqual(state[a('persistent_safety_lock_audit_v1')],[record])
 if __name__=='__main__': unittest.main()

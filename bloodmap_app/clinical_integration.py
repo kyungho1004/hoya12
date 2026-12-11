@@ -768,6 +768,23 @@ def _isolated_hypoxemia_episode(reasons, clean, vitals, age):
             and all(r in exact or r.startswith(prefixes) for r in reasons))
 
 
+def _lock_input_digest(state, wkey):
+    """Bind eligibility to the patient and clinical widget inputs, not UI/auth state."""
+    import hashlib, json
+    prefix = wkey("")
+    global_keys = {"key", "onco_group", "onco_disease", "chemo_keys"}
+    clinical_prefixes = ("vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
+    lab_names = {"K","Na","Ca","iCa","Mg","P","Cl","HCO3","ANC","Hb","PLT","Glu","WBC","CRP","Cr","BUN","AST","ALT","T.B","T.P","Alb","UA","LDH"}
+    values = {}
+    for k in state.keys():
+        if not isinstance(k, str): continue
+        local = k[len(prefix):] if k.startswith(prefix) else None
+        if k in global_keys or (local is not None and (local in lab_names or local.startswith(clinical_prefixes))):
+            values[k] = state.get(k)
+    values["profile_weights"] = (state.get("weights") or {}).get(state.get("key", "guest#PIN"), {})
+    return hashlib.sha256(json.dumps([prefix, values], sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
 # P0 persistent safety lock: profile-scoped session state, never a diagnosis.
 def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms):
     from datetime import datetime, timezone
@@ -819,6 +836,7 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
         and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
     record["missing_recheck_labs"] = sorted(k for k in record.get("required_labs", []) if clean.get(k) is None)
+    record["input_digest"] = _lock_input_digest(state, wkey)
     state[key] = record
     locked = record["severity"]
     lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
@@ -833,8 +851,9 @@ def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
     from datetime import datetime, timezone
     key = wkey("persistent_safety_lock_v1")
     record = state.get(key) or {}
-    if not (confirmed and isinstance(reason, str) and reason.strip() and record.get("severity", 0) >= 2
-            and record.get("ready") is True and record.get("current", 3) < 2):
+    if not (confirmed is True and isinstance(reason, str) and reason.strip() and record.get("severity", 0) >= 2
+            and record.get("ready") is True and record.get("current", 3) < 2
+            and record.get("input_digest") == _lock_input_digest(state, wkey)):
         return False
     audit_key = wkey("persistent_safety_lock_audit_v1")
     audit = list(state.get(audit_key, []))

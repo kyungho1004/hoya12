@@ -758,7 +758,7 @@ class Regression(unittest.TestCase):
         src = ast.unparse(shared[0])
         self.assertIn("str(level)", src)
         self.assertIn("in reasons", src)
-        self.assertIn("render_safety_lock_release('vitals')", src)
+        self.assertIn("render_safety_lock_release('vitals', _report_recheck)", src)
         self.assertNotIn("emergency_level(", src)
         self.assertNotIn("persistent_safety_lock(", src)
 
