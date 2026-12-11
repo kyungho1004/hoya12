@@ -23,3 +23,43 @@ def normalize_crp(raw, unit):
         return None, 'CRP 단위 미확인 — 정상/상승 판정 보류; 원본 확인'
     n = number(n * (10 if unit == 'mg/dL' else 1))
     return (n, None) if n is not None else (None, 'CRP 환산 범위 오류 — 원본 확인')
+
+
+def calcium_normalize(raw, unit, *, analyte):
+    """Explicit units only; canonical Ca mg/dL, iCa mmol/L. No inference."""
+    from decimal import Decimal
+    from emergency_engine import number
+    if analyte not in ('Ca', 'iCa'):
+        raise ValueError('unknown calcium analyte')
+    result = {'raw': raw, 'unit': unit, 'value': None, 'status': 'MISSING'}
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return result
+    n = number(raw)
+    if n is None:
+        result['status'] = 'INVALID'
+        return result
+    if unit not in ('mg/dL', 'mmol/L', 'mEq/L'):
+        result['status'] = 'HOLD_UNIT'
+        return result
+    d = Decimal(str(n))
+    factor = Decimal('4.0078')
+    if unit == 'mEq/L':
+        d /= 2
+        unit = 'mmol/L'
+    if analyte == 'Ca' and unit == 'mmol/L': d *= factor
+    if analyte == 'iCa' and unit == 'mg/dL': d /= factor
+    value = number(d)
+    result.update(value=value, status='VALID' if value is not None else 'INVALID')
+    return result
+
+
+def calcium_pair_status(ca, ica, *, comparable=None):
+    """Canonical units only. Unknown comparability is not confirmed contradiction."""
+    from decimal import Decimal
+    from emergency_engine import number
+    ca, ica = number(ca), number(ica)
+    if ca is None or ica is None: return 'MISSING'
+    if comparable is False: return 'NOT_COMPARABLE'
+    if Decimal(str(ica)) * Decimal('4.0078') > Decimal(str(ca)):
+        return 'DISCORDANCE_CANDIDATE' if comparable is True else 'POSSIBLE_DISCORDANCE'
+    return 'NO_EXCESS_DETECTED'

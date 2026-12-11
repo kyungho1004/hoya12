@@ -290,9 +290,10 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         severity = max(severity, 1)
         reasons.append('Alb/총단백 조합 오류: 알부민이 총단백을 초과합니다. 동일 검체·단위·채혈 시점 확인; 기존 응급 경보 유지.')
     ica, ca = number(labs.get('iCa')), number(labs.get('Ca'))
-    if ica is not None and ca is not None and ica * 4.0078 > ca:
+    from data_integrity_guard import calcium_pair_status
+    if calcium_pair_status(ca, ica) == 'POSSIBLE_DISCORDANCE':
         severity = max(severity, 2)
-        reasons.append('Ca/iCa 조합 재확인 필요: 환산 이온화 칼슘이 총칼슘을 초과합니다. 동일 검체·채혈 시점·단위 확인 및 즉시 의료진 평가; 자동 단위 보정 금지, 기존 응급 경보 유지.')
+        reasons.append('Ca/iCa 조합 재확인 필요: 환산 이온화 칼슘이 총칼슘을 초과하는 불일치 후보입니다(검체·시점 미확인). 동일 검체·채혈 시점·단위 확인 및 즉시 의료진 평가; 자동 단위 보정 금지, 기존 응급 경보 유지.')
     # Optional paired tests are not prerequisites for independent screening.
     if ca is not None and ica is not None and 1.12 <= ica <= 1.32 and (ca <= 7 or ca >= 12.5):
         reasons.append('Ca/iCa 해석 불일치: 총칼슘 현저 이상과 iCa 간이 범위 내 소견 동반; 동일 검체·시점·단위·pH·알부민 확인. 기존 응급 경보 유지.')

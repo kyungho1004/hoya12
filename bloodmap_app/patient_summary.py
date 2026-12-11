@@ -5,7 +5,7 @@ def summarize(labs, raw, names, status_fn):
     for name in dict.fromkeys(names):
         value = labs.get(name)
         if value is None or value == '':
-            group = '판정 보류' if str(raw.get(name) or '').strip() else '미입력'
+            group = '판정 보류' if raw.get(name) is not None and str(raw.get(name)).strip() else '미입력'
         else:
             status = status_fn(name, value)
             if status.startswith('간이 범위 내'):
