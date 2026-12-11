@@ -567,13 +567,15 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
         level = LABELS[max(2, severity_of(level))]
         reasons.append("임상 모듈 버전/연동 확인 실패: 정상 판정 불가; 의료진 확인 및 관리자 배포 점검 필요")
 
+    independent_level = severity_of(level)
     try:
         level, reasons = persistent_safety_lock(st.session_state, wkey, level, reasons, labs, temp_c, hr, symptoms)
     except Exception:
         level = LABELS[max(3, severity_of(level))]
         reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
-    from safety_precision import action_priority
-    return level, action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1"))), contrib
+    from safety_precision import action_priority, independent_reason, oncology_action_context
+    reasons = independent_reason(reasons, independent_level)
+    return level, action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)), contrib
 
 
 # PATCH: one Secrets-backed administrator session; clinical alarms remain public.
@@ -1251,8 +1253,8 @@ with t_home:
         st.caption("혈액검사 또는 활력징후를 입력하거나 증상을 선택하세요. 현재 정보만으로 정상 여부나 응급 위험도를 판단할 수 없습니다.")
     else:
         from clinical_integration import plain_reasons
-        from safety_precision import action_priority
-        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp), st.session_state.get(wkey("patient_location_v1")), show_low=True)
+        from safety_precision import action_priority, oncology_action_context
+        _home_display = action_priority(level_tmp, plain_reasons(reasons_tmp), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
         _home_message = "현재 상태: " + level_tmp
         if level_tmp.startswith(("🚨", "🟧")):
             (st.error if level_tmp.startswith("🚨") else st.warning)(_home_message)
@@ -1834,7 +1836,9 @@ with t_labs:
     st.caption("PLT는 결과지 단위를 선택하고 원래 숫자를 입력하세요. WBC는 ×10³/µL, ANC는 /µL. CRP는 검사결과 단위를 선택하세요. 판정 및 보고서는 mg/L로 환산합니다.")
     plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
     crp_unit = st.selectbox("CRP 검사결과 단위", ["미확인", "mg/L", "mg/dL"], key=wkey("crp_input_unit_v1"))
-    from data_integrity_guard import normalize_crp, validate_labs
+    ca_units = {k: st.selectbox(f"{k} 검사결과 단위", ["미확인", "mg/dL", "mmol/L", "mEq/L"], key=wkey(k + "_input_unit_v1"), index=1 if k == "Ca" else 2) for k in ("Ca", "iCa")}
+    st.caption("칼슘 단위는 기존 입력 형식이 기본값입니다. 결과지와 일치하는지 확인하세요.")
+    from data_integrity_guard import normalize_crp, validate_labs, calcium_normalize
     from renal_guard import confirmed_age
     reference_age = confirmed_age(st.session_state, wkey)
     cols = st.columns(4)
@@ -1853,6 +1857,7 @@ with t_labs:
             if abbr == "PLT":
                 unit = " (단위 선택 필요)" if plt_unit == "미확인" else " " + plt_unit
             if abbr == "CRP": unit = " (" + crp_unit + ")"
+            if abbr in ca_units: unit = " (" + ca_units[abbr] + ")"
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
             st.caption(lab_reference_caption(abbr, use_peds, reference_age))
             plt_error = None
@@ -1863,6 +1868,11 @@ with t_labs:
             elif abbr == "CRP":
                 values[abbr], plt_error = normalize_crp(val, crp_unit)
                 if values[abbr] is not None: st.caption(f"판정용 CRP: {values[abbr]:g} mg/L")
+            elif abbr in ca_units:
+                result = calcium_normalize(val, ca_units[abbr], analyte=abbr)
+                values[abbr] = result["value"]
+                if result["status"] == "HOLD_UNIT": plt_error = f"원본 수치 {result['raw']} (단위 미확인)"
+                if values[abbr] is not None: st.caption(f"판정용 {abbr}: {values[abbr]:g}{LAB_UNITS[abbr]}")
             else:
                 values[abbr] = _try_float(val)
             checked, integrity_errors = validate_labs({abbr: values[abbr]})
@@ -3113,12 +3123,18 @@ def _build_hospital_summary(triage):
                 if held:
                     lab_parts.append(f"CRP:{held}")
                     continue
+            if k in ("Ca", "iCa"):
+                from safety_precision import calcium_held_text
+                held = calcium_held_text(st.session_state.get(wkey(k)), st.session_state.get(wkey(k + "_input_unit_v1")), k)
+                if held:
+                    lab_parts.append(f"{k}:{held}")
+                    continue
             lab_parts.append(f"{k}:혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다." if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
     labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
     triage_level, triage_reasons, _ = triage
-    from safety_precision import action_priority
-    triage_reasons = action_priority(triage_level, triage_reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True)
+    from safety_precision import action_priority, oncology_action_context
+    triage_reasons = action_priority(triage_level, triage_reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
     risk_line = " · ".join(dict.fromkeys(r for r in triage_reasons if not r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"))) or "입력 정보에 따른 제한적 평가"
     if any(r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):") for r in triage_reasons):
         risk_line += " · 이전 경보 상세는 전체 보고서 참조 (잠금 유지)"
@@ -3263,12 +3279,12 @@ with t_report:
     render_safety_lock_release("report")
     _critical_report = severity_of(level) == 3
     _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
-    from safety_precision import location_action, action_priority
-    reasons = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True)
+    from safety_precision import location_action, action_priority, oncology_action_context
+    reasons = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
     if severity_of(level) >= 2:
-        st.error(location_action(level, st.session_state.get(wkey("patient_location_v1"))) + " 보고서 작성이나 식이 조절로 지체하지 마세요.")
+        st.error(location_action(level, st.session_state.get(wkey("patient_location_v1")), oncology=oncology_action_context(st.session_state, wkey)) + " 보고서 작성이나 식이 조절로 지체하지 마세요.")
     elif severity_of(level) == 1:
-        st.warning(location_action(level, st.session_state.get(wkey("patient_location_v1"))))
+        st.warning(location_action(level, st.session_state.get(wkey("patient_location_v1")), oncology=oncology_action_context(st.session_state, wkey)))
     if _unsafe_swallow:
         st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
     if is_peds:
@@ -3515,8 +3531,8 @@ with t_report:
         if _unsafe_swallow:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
         from clinical_integration import plain_reasons
-        from safety_precision import action_priority
-        for reason in action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True):
+        from safety_precision import action_priority, oncology_action_context
+        for reason in action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)):
             lines.append(f"- {reason}")
         lines.append("\n### 의료진용 상세 평가")
         for reason in dict.fromkeys(reasons):
@@ -3614,6 +3630,9 @@ with t_report:
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
                     from safety_precision import crp_held_text
                     held = crp_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey("crp_input_unit_v1"))) if abbr == "CRP" else None
+                    if abbr in ("Ca", "iCa"):
+                        from safety_precision import calcium_held_text
+                        held = calcium_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey(abbr + "_input_unit_v1")), abbr)
                     if held:
                         lab_lines.append(f"- {abbr} ({kor}): {held}")
                     elif abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":

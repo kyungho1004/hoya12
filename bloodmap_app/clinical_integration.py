@@ -374,6 +374,14 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         return vital_screen(vital_inputs(st,wkey),age,hr,temp,symptoms,critical.get('lactate'),aki,any('DIC' in f for f in cf),fn)
     v = run('활력징후', vitals, {})
     raise_to(v.get('severity',0),v.get('notes',[]))
+    # Advisory only: no new clinical severity threshold or medication instruction.
+    values = v.get('values', {})
+    bt, rr, crt = (values.get(k) for k in ('temp', 'rr', 'crt'))
+    if bt is not None and 37.5 <= bt < 38:
+        reasons.append('체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지')
+    if renal_age is not None and renal_age >= 18 and rr is not None and rr > 20 and crt is not None and crt > 2:
+        reasons.append('복합 활력징후 재평가: 호흡수 증가와 CRT 지연 동반; 통증·감염 가능성·말초 관류 및 활력 변화 확인. 쇼크/패혈증 확정 아님')
+
     glucose_severity, glucose_notes = run('저혈당', lambda: glucose_risk_screen(labs, symptoms, st.session_state.get(wkey('vital_avpu'))), (0, []))
     raise_to(glucose_severity, glucose_notes)
     tls_severity, tls_notes = run("TLS 위험 선별", lambda: tls_risk_screen(labs, renal_age, aki, st.session_state.get(wkey("p12_same_day"), False)), (0, []))
