@@ -3092,10 +3092,42 @@ def treatment_timeline():
         except ValueError: parts.append("최근 항암: 시각 형식 오류")
     return parts
 
+def _report_present(value):
+    return value is not None and str(value).strip() not in ("", "—", "미확인", "미입력", "미확인/선택 안 함", "(미선택)")
+
+
+def _report_vitals(result):
+    from bloodmap_vital_p0 import vital_summary
+    return [line for line in vital_summary(result) if _report_present(line.split(": ", 1)[-1])]
+
+
+def _report_renal(profile, age, cr):
+    # Keep all findings and limitations when renal inputs exist; otherwise safety summary suffices.
+    if not (_report_present(cr) or any(_report_present(profile.get(k)) for k in
+            ("weight", "height", "baseline_weight", "baseline_cr", "cr_hours", "urine", "urine_hours"))):
+        return []
+    return renal_summary(renal_evaluate(profile, age, cr))
+
+
+def _report_reasons(reasons):
+    # Only exact known nonclinical history entries are compacted. Raw lock record is untouched.
+    prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
+    out = []
+    for reason in reasons:
+        if reason.startswith(prefix):
+            entries = reason[len(prefix):].split(" / ")
+            kept = [x for x in entries if not x.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:", "활력징후 미평가/미확인:")) and x not in (
+                "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요", "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한")]
+            reason = prefix + (" / ".join(dict.fromkeys(kept)) or "기존 경보 기록 보존 — 잠금 유지")
+        if reason not in out:
+            out.append(reason)
+    return out
+
+
 def _build_hospital_summary(triage):
     labs = st.session_state.get(wkey("labs_dict"), {}) or {}
-    temp = st.session_state.get(wkey("cur_temp")) or "—"
-    hr = st.session_state.get(wkey("cur_hr")) or "—"
+    temp = st.session_state.get(wkey("cur_temp"))
+    hr = st.session_state.get(wkey("cur_hr"))
     group = st.session_state.get("onco_group", "") or "—"
     disease = st.session_state.get("onco_disease", "") or "—"
     meds = st.session_state.get("chemo_keys", []) or []
@@ -3127,8 +3159,10 @@ def _build_hospital_summary(triage):
     from safety_precision import symptom_summary, crp_held_text
     sym_line = symptom_summary([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)], st.session_state.get(wkey("sym_pain_score")), st.session_state.get(wkey("pain_history_location")))
     _pain = st.session_state.get(wkey("sym_pain_score"))
-    sym_line += "; 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력")
-    sym_line += "; 통증 상세: " + _pain_history_summary()
+    if sym_line == "선택된 증상 없음 (미확인 포함)": sym_line = ""
+    if _pain is not None: sym_line += "; 통증 정도: " + f"{_pain}/10점"
+    if _report_present(_pain_history_summary()): sym_line += "; 통증 상세: " + _pain_history_summary()
+    sym_line = sym_line.lstrip("; ")
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
         sym_line += "; 활력 평가상 의식저하"
     pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
@@ -3185,14 +3219,18 @@ def _build_hospital_summary(triage):
     if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or st.session_state.get(wkey("sym_confusion")):
         oral = "의식저하: 음식·음료를 입으로 주지 마세요."
         if oral not in risk_line: risk_line = oral + " · " + risk_line
-    renal_line = "; ".join(renal_summary(renal_evaluate(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr"))))
+    renal_line = "; ".join(_report_renal(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr")))
     from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
     _age = confirmed_age(st.session_state, wkey)
-    vital_line = "; ".join(vital_summary(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
+    vital_line = "; ".join(_report_vitals(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
     _age_text = _age_label(st.session_state, wkey)
     _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
     timeline_line = "; ".join(treatment_timeline()) or "미확인"
-    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + f"나이:{_age_text} | 모드:{_mode} | 환자 위치:{st.session_state.get(wkey('patient_location_v1'), '미확인')} | 활력:{vital_line} | 신체/신장:{renal_line} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line}{labs_line} | Chemo:{meds_line} | 치료 시간축:{timeline_line} | 특수검사:{special_line} | 응급도:{triage_level} — {risk_line}"
+    fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
+    chunks = [f"{label}:{value}" for label,value in fields if _report_present(value)]
+    if labs_line: chunks.append(labs_line.removeprefix(" | "))
+    chunks.append(f"응급도:{triage_level} — {risk_line}")
+    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
@@ -3545,19 +3583,19 @@ with t_report:
         lines.append("## 응급도 평가 (안전 요약)")
         lines.append(f"- 판정: {level}")
         _pain = st.session_state.get(wkey("sym_pain_score"))
-        lines.append("- 통증 정도: " + (f"{_pain}/10점" if _pain is not None else "미입력"))
-        lines.append("- 통증 상세: " + _pain_history_summary())
-        lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1"), "미확인"))
+        if _pain is not None: lines.append(f"- 통증 정도: {_pain}/10점")
+        if _report_present(_pain_history_summary()): lines.append("- 통증 상세: " + _pain_history_summary())
+        if _report_present(st.session_state.get(wkey("patient_location_v1"))): lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1")))
         if severity_of(level) >= 2:
             lines.append("- 보고서 작성이나 식이 조절로 응급 평가를 지체하지 마세요.")
         if _unsafe_swallow:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
         from clinical_integration import plain_reasons
         from safety_precision import action_priority, oncology_action_context
-        for reason in action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)):
+        for reason in _report_reasons(action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))):
             lines.append(f"- {reason}")
         lines.append("\n### 의료진용 상세 평가")
-        for reason in dict.fromkeys(reasons):
+        for reason in _report_reasons(reasons):
             lines.append(f"- {reason}")
         lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
         lines.append("")
@@ -3565,25 +3603,27 @@ with t_report:
         if sec_profile:
             lines.append("## 프로필/활력/모드")
             lines.append("- 환자 식별정보: 개인정보 보호를 위해 제외")
-            lines.append(f"- 나이: {_age_label(st.session_state, wkey)}")
+            if _report_present(_age_label(st.session_state, wkey)): lines.append(f"- 나이: {_age_label(st.session_state, wkey)}")
             lines.append(f"- 모드: {'소아' if is_peds else '성인'}")
-            lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
-            lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")
             lines.append("")
         from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
-        lines.append("## 추가 활력징후")
-        lines.extend("- "+x for x in vital_summary(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{})))
-        lines.append("")
-        lines.append("## 신체정보 / 신장기능")
-        lines.extend("- "+x for x in renal_summary(renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))))
-        lines.append("")
-        if sec_dx:
+        _vital_report = _report_vitals(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{}))
+        if _vital_report:
+            lines.append("## 추가 활력징후")
+            lines.extend("- "+x for x in _vital_report)
+            lines.append("")
+        _renal_report = _report_renal(renal_profile(st,wkey),age_years,labs.get("Cr"))
+        if _renal_report:
+            lines.append("## 신체정보 / 신장기능")
+            lines.extend("- "+x for x in _renal_report)
+            lines.append("")
+        if sec_dx and (group or disease):
             lines.append("## 진단명(암)")
-            lines.append(f"- 그룹: {group or '(미선택)'}")
-            lines.append(f"- 질환: {disease or '(미선택)'}")
+            if group: lines.append(f"- 그룹: {group}")
+            if disease: lines.append(f"- 질환: {disease}")
             lines.append("")
 
-        if sec_meds:
+        if sec_meds and (meds or treatment_timeline()):
             lines.append("## 항암제 요약")
             lines.extend("- " + x for x in treatment_timeline())
             if meds:
@@ -3592,8 +3632,6 @@ with t_report:
                         lines.append(f"- {display_label(m, DRUG_DB)}")
                     except Exception:
                         lines.append(f"- {m}")
-            else:
-                lines.append("- (없음)")
             lines.append("")
 
             warns, notes = check_chemo_interactions(meds)
