@@ -34,6 +34,37 @@ class Regression(unittest.TestCase):
         self.assertIsNone(record['episodes'][0]['specimen_time'])
         self.assertNotIn('AST',record['episodes'][-1]['labs'])
 
+    def test_pediatric_observation_integration(self):
+        from clinical_integration import assess_patient, severity_of, pediatric_observation_screen
+        from types import SimpleNamespace
+        def run(state, labs=None, temp=None):
+            return assess_patient(labs or {},temp,None,{},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+        for key, expected in [('p_obs_cyanosis',3),('p_obs_seizing',3),('p_obs_bile',2),('p_obs_drink',2),('p_obs_cry',1),('p_red_seizure',2)]:
+            with self.subTest(key=key):
+                level, notes, _ = run({'age_years':2,key:True})
+                self.assertGreaterEqual(severity_of(level),expected)
+                self.assertTrue(any('소아' in n for n in notes))
+        self.assertEqual(pediatric_observation_screen({'age_years':35,'p_obs_cyanosis':True},lambda k:k,{},None),(0,[]))
+        self.assertEqual(pediatric_observation_screen({'age_years':2},lambda k:k,{},None),(0,[]))
+        self.assertGreaterEqual(severity_of(run({'age_years':0.1,'p_max_temp':38})[0]),2)
+        self.assertGreaterEqual(severity_of(run({'age_years':2,'p_obs_cry':True},{'K':6.5})[0]),3)
+        self.assertEqual(pediatric_observation_screen({'is_peds':True,'p_obs_cyanosis':True},lambda k:'other_'+k,{},None),(0,[]))
+
+    def test_pediatric_category_tristate(self):
+        from clinical_integration import pediatric_observation_screen, pediatric_observation_status
+        key = lambda k:k
+        state = {'age_years':2, 'p_obs_cyanosis':True}
+        self.assertEqual(pediatric_observation_status(state,key,'p_obs_cyanosis'),'있음')
+        self.assertEqual(pediatric_observation_screen(state,key,{},None)[0],3)
+        state['p_obs_cyanosis_status_v2'] = '없음'
+        self.assertEqual(pediatric_observation_screen(state,key,{},None)[0],0)
+        state['p_obs_cyanosis_status_v2'] = '미확인'
+        self.assertEqual(pediatric_observation_screen(state,key,{},None)[0],0)
+        state['p_obs_cyanosis_status_v2'] = '있음'
+        self.assertEqual(pediatric_observation_screen(state,key,{},None)[0],3)
+        self.assertEqual(pediatric_observation_status({'p_obs_cyanosis':False},key,'p_obs_cyanosis'),'미확인')
+        self.assertEqual(pediatric_observation_status(state,lambda k:'other:'+k,'p_obs_cyanosis'),'미확인')
+
     def test_partial_input_independent(self):
         from clinical_integration import assess_patient, severity_of
         from types import SimpleNamespace

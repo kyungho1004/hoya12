@@ -2471,7 +2471,7 @@ with t_peds:
         st.warning("🍽️ 저호중구 시 음식 안전: **생야채/생과일 껍질**은 피하고, **완전 가열** 후 섭취하세요. 남은 음식은 **2시간 이후 섭취 비권장**. 멸균·살균 식품 권장.")
 
     # 추가: 최고 체온(°C)와 레드 플래그 체크
-    max_temp = st.number_input("최고 체온(°C)", min_value=34.0, max_value=43.5, step=0.1, format="%.1f", key=wkey("p_max_temp"))
+    max_temp = st.number_input("최고 체온(°C)", min_value=34.0, max_value=43.5, value=None, step=0.1, format="%.1f", key=wkey("p_max_temp"))
     col_rf1, col_rf2, col_rf3, col_rf4 = st.columns(4)
     with col_rf1:
         red_seizure = st.checkbox("경련/의식저하", key=wkey("p_red_seizure"))
@@ -2481,6 +2481,19 @@ with t_peds:
         red_night = st.checkbox("야간/새벽 악화", key=wkey("p_red_night"))
     with col_rf4:
         red_dehydration = st.checkbox("탈수 의심(눈물↓·입마름)", key=wkey("p_red_dehyd"))
+
+    from clinical_integration import PED_OBSERVATIONS, pediatric_observation_screen, pediatric_observation_status
+    st.markdown("#### 보호자가 관찰한 위험 증상")
+    st.caption("소아 모드 또는 확인된 소아 연령에서 통합 응급 평가에 반영합니다. 미선택은 미확인일 수 있습니다.")
+    _obs_options = ['미확인', '없음', '있음']
+    for _heading, _group in [('호흡·의식 (즉시 확인)', PED_OBSERVATIONS[:4]), ('섭취·구토·행동', PED_OBSERVATIONS[4:])]:
+        st.markdown(f"**{_heading}**")
+        _cols = st.columns(2)
+        for _i, (_obs_key, _obs_label, _obs_grade) in enumerate(_group):
+            with _cols[_i % 2]:
+                st.radio(_obs_label, _obs_options, index=_obs_options.index(pediatric_observation_status(st.session_state, wkey, _obs_key)), key=wkey(_obs_key + '_status_v2'), horizontal=True)
+    _unknown_obs = sum(pediatric_observation_status(st.session_state, wkey, k) == '미확인' for k, _, _ in PED_OBSERVATIONS)
+    st.caption(f"보호자 관찰 항목 미확인: {_unknown_obs}/8 — 미확인은 증상 없음이 아닙니다.")
 
     # P0: symptom-first screening; never default to a green safety verdict.
     oncology_context = st.selectbox("현재 항암치료 중이거나 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("p_triage_oncology"))
@@ -2498,6 +2511,13 @@ with t_peds:
         )
     except Exception:
         risk_badge, risk_message, risk_reasons = "⚠️", "판정 불가: 의료진에게 증상을 확인하세요.", []
+    _ped_floor, _ped_reasons = pediatric_observation_screen(st.session_state, wkey, {"ANC": anc_val}, st.session_state.get(wkey("cur_temp")))
+    if _ped_floor >= 2:
+        from safety_precision import location_action
+        risk_badge, risk_message = "🚨", location_action(_ped_floor, st.session_state.get(wkey("patient_location_v1")))
+    elif _ped_floor == 1 and risk_badge == "⚪":
+        risk_badge, risk_message = "🟠", "의료진 상담 및 재평가 필요"
+    risk_reasons = list(dict.fromkeys(risk_reasons + _ped_reasons))
     risk_text = f"{risk_badge} {risk_message}" + (" — " + " / ".join(risk_reasons) if risk_reasons else "")
     if risk_badge == "🚨":
         st.error(risk_text)
@@ -2508,7 +2528,7 @@ with t_peds:
     st.caption("호흡곤란, 의식저하, 심한 증상 또는 이동이 어려운 경우 119. 항암치료 중 발열은 즉시 치료팀에 연락하세요.")
 
     # ORS(경구수분보충) 가이드 — 설사/지속구토/소변감소 시 노출
-    if (stool != "없음") or persistent_vomit or oliguria or red_dehydration:
+    if _ped_floor < 2 and ((stool != "없음") or persistent_vomit or oliguria or red_dehydration):
         with st.expander("🥤 ORS 경구 수분 보충 가이드", expanded=False):
             st.markdown("- 5~10분마다 소량씩, 구토가 멎으면 양을 서서히 늘립니다.")
             st.markdown("- 차가운 온도보다는 **미지근한 온도**가 흡수에 유리할 수 있습니다.")
@@ -2580,7 +2600,8 @@ with t_peds:
     ordered = sorted(score.items(), key=lambda x: x[1], reverse=True)
     st.write("• " + " / ".join([f"{k}: {v}" for k, v in ordered if v > 0]) if any(v > 0 for _, v in ordered) else "• 특이 점수 없음")
     # 보호자 설명 렌더 + peds_notes 저장
-    render_caregiver_notes_peds(
+    if _ped_floor < 2:
+        render_caregiver_notes_peds(
         stool=stool, fever=fever, persistent_vomit=persistent_vomit, oliguria=oliguria,
         cough=cough, nasal=nasal, eye=eye, abd_pain=abd_pain, ear_pain=ear_pain,
         rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, max_temp=max_temp
@@ -2605,7 +2626,7 @@ with t_peds:
 
         pass
 
-    notes = risk_text + "\n" + notes
+    notes = risk_text + "\n" + "\n".join(label + ": " + pediatric_observation_status(st.session_state, wkey, k) for k, label, _ in PED_OBSERVATIONS) + "\n" + notes
     st.session_state["peds_notes"] = notes
     with st.expander(f"{risk_badge} 소아 증상 요약(보고서용 저장됨)", expanded=False):
         st.text_area("요약 내용", value=notes, height=160, key=wkey("peds_notes_preview"))
@@ -3241,7 +3262,7 @@ with t_report:
                 st.code("\n".join(_diag_lines))
     render_safety_lock_release("report")
     _critical_report = severity_of(level) == 3
-    _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"])
+    _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
     from safety_precision import location_action, action_priority
     reasons = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True)
     if severity_of(level) >= 2:
