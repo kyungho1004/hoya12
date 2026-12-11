@@ -212,7 +212,7 @@ class UIRegression(unittest.TestCase):
         self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
-        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
+        for score, level in ((0, 0), (1, 0), (2, 0), (3, 0), (4, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
             self.select('sym_pain_score', score)
             self.run_app()
             report = self.report()
