@@ -1,0 +1,15 @@
+{
+  "release": "Clinical Precision 2.0 / phase 3b",
+  "sha256": {
+    "app.py": "db5b2a0e127acffd9d5739fb8d1fea6c2260445ee327f08120e6b05eb453ff8d",
+    "clinical_integration.py": "9be001d21323ca7b267badea9e37a0ee7959d52b28c7c0e60c0ee81b05893006",
+    "special_tests.py": "ec141999ecbac7e18d8f6ad0d5e5064510156e5b8a1668a924f30223696f5e19",
+    "emergency_engine.py": "41e88ac298d0746d318aea5091e6b6084b5322ba95ece8e22c2fad84ddcfead6",
+    "bloodmap_vital_p0.py": "d2f2daf3f64c5fbce5fbfe4157c359be0c8b251d8510881fba6bfa8e140d5d61",
+    "renal_guard.py": "070906e7f4cb76a4909c0e5611e2d51086b568e21b1c2f336ca36976928f04c7",
+    "safety_precision.py": "cffe1354ef65608755e65d4eb07e3aaac64f0bc3536f61d466f3f3d6b8078e47",
+    "patient_summary.py": "38fdd8f88843446cd403eba2a2be10d97752be5618d2bf8fe191df690435face",
+    "lab_trend.py": "0bd2e78a6da1efaa15cb8daf360374df4a39bd120f4b62d27280494dcb503c9b",
+    "data_integrity_guard.py": "4a6ad7cfb5199c8feed2baadb0cc23e2079a4590ea45e0655a124ebe5256b0ee"
+  }
+}

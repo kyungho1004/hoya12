@@ -1,0 +1,280 @@
+"""Synthetic UI regression via Streamlit AppTest; run in disposable CI checkout.
+No production connection, patient records, or clinical source modifications.
+"""
+import ast
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+
+
+class UIRegression(unittest.TestCase):
+    def setUp(self):
+        from streamlit.testing.v1 import AppTest
+        self.at = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=90)
+        self.run_app()
+
+    def run_app(self):
+        self.at.run()
+        self.assertFalse(list(self.at.exception), str(list(self.at.exception)))
+
+    def widget(self, kind, suffix):
+        matches = [w for w in getattr(self.at, kind)
+                   if str(w.key).endswith(':' + suffix)]
+        self.assertEqual(len(matches), 1, f'{kind}: {suffix}: {len(matches)} matches')
+        return matches[0]
+
+    def text(self, suffix, value):
+        self.widget('text_input', suffix).set_value(str(value))
+
+    def select(self, suffix, value):
+        self.widget('selectbox', suffix).set_value(value)
+
+    def adult(self, spo2=98, avpu='A', sbp=115, dbp=75):
+        self.widget('radio', 'age_unit_v2').set_value('세')
+        self.run_app()
+        self.text('age_entry_v2_세', 45)
+        for key, value in {'cur_temp':36.8,'cur_hr':80,'vital_sbp':sbp,
+                           'vital_dbp':dbp,'vital_rr':18,'vital_crt':2,
+                           'vital_spo2':spo2}.items():
+            self.text(key, value)
+        self.select('vital_oxygen', '실내공기')
+        self.select('vital_avpu', avpu)
+        self.run_app()
+
+    def independent_level(self, level):
+        # Independent vital assessment emits this exact label family.
+        labels = [str(e.value) for kind in ('info','warning','error')
+                  for e in getattr(self.at, kind)]
+        expected = {0:'LEVEL 0 — 특이 경보 없음/평가 제한',
+                    1:'LEVEL 1 — 주의 및 재평가',
+                    2:'LEVEL 2 — 응급',3:'LEVEL 3 — 중환자 고위험'}[level]
+        self.assertTrue(any(expected in x for x in labels), str(labels))
+        if level == 0:
+            self.assertFalse(any('LEVEL 3' in x or 'LEVEL 2' in x for x in labels), str(labels))
+
+    def report(self):
+        reports = [str(e.value) for e in self.at.get('code')
+                   if '병원 전달용 텍스트' in str(e.value)]
+        self.assertEqual(len(reports), 1, 'Report missing or duplicated')
+        return reports[0]
+
+    def assert_limited_report(self):
+        report = self.report()
+        self.assertRegex(report, r'(?m)^- 판정: [^\n]*LEVEL 0 — 평가 제한 / 안전 보장 아님$')
+        for reason in ('eGFR 산출 보류', 'AKI 미평가/평가 제한',
+                       'ISTH DIC 점수 미평가/평가 제한'):
+            self.assertIn(reason, report)
+        self.assertNotRegex(report, r'(?m)^- 판정: [^\n]*LEVEL [23]')
+
+    def test_all_drugs_and_diagnosis_change(self):
+        self.select('onco_group_manual_v1', '혈액암')
+        self.run_app()
+        self.select('onco_disease_manual_v1', 'AML')
+        self.run_app()
+        from drug_db import ensure_onco_drug_db, display_label
+        db = {}; ensure_onco_drug_db(db)
+        atra = display_label('ATRA', db)
+        ato = display_label('Arsenic Trioxide', db)
+        picker = self.widget('multiselect', 'drug_pick_manual_v1')
+        self.assertIn(atra, picker.options)
+        self.assertIn(ato, picker.options)
+        picker.set_value([atra, ato]); self.run_app()
+        self.select('onco_disease_manual_v1', 'APL'); self.run_app()
+        self.assertEqual(self.widget('multiselect', 'drug_pick_manual_v1').value, [atra, ato])
+        self.assertIn('ATRA', self.report())
+        self.assertIn('Arsenic Trioxide', self.report())
+
+    def test_rc5_report_layout(self):
+        self.adult(spo2=85)
+        report = self.report()
+        body, qr = report.split('병원 전달용 텍스트', 1)
+        self.assertIn('LEVEL 3', body)
+        self.assertIn('119', body)
+        self.assertIn('### 평가 제한 사항', body)
+        self.assertEqual(body.count('현재 독립 평가:'), 1)
+        self.assertTrue(qr.split('\n', 1)[1].startswith('응급도:'))
+        self.assertTrue(any('전체 보고서 / 의료진용 상세 평가' == e.label for e in self.at.expander))
+
+    def test_normal_adult(self):
+        self.adult()
+        self.independent_level(0)
+        self.assert_limited_report()
+
+    def test_bp_screen_boundary(self):
+        for sbp, dbp in ((120, 70), (110, 80), (120, 80), (139, 89)):
+            self.adult(sbp=sbp, dbp=dbp)
+            self.independent_level(0)
+            self.assert_limited_report()
+            self.assertNotIn('최종 행동 지침:', self.report())
+        self.adult(sbp=140, dbp=90)
+        self.independent_level(1)
+
+    def test_hypoxemia_and_recovery(self):
+        self.adult(spo2=85)
+        self.independent_level(3)
+        report = self.report()
+        self.assertIn('LEVEL 3', report)
+        self.assertIn('119', report)
+        self.text('vital_spo2', 98)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.select('sym_pain_score', 0)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.assertTrue(any('Safety Lock' in str(e.value) for e in self.at.error))
+
+    def test_recent_fever_fn(self):
+        self.adult()
+        self.text('ANC', 120)
+        self.widget('checkbox','vital_fever_history').set_value(True)
+        self.run_app()
+        report = self.report()
+        self.assertIn('LEVEL 2', report)
+        self.assertIn('발열성 호중구감소증', report)
+        self.assertIn('최근 24시간', report)
+
+
+    def switch_profile(self, profile):
+        matches = [w for w in self.at.text_input if w.key == 'user_key_raw']
+        self.assertEqual(len(matches), 1)
+        matches[0].set_value(profile)
+        self.run_app()
+        self.assertEqual(self.at.session_state['key'], profile)
+
+    def inflammation_control(self):
+        # Resolve the actual rendered control, not a guessed patient-key format.
+        matches = []
+        for kind in ('toggle', 'checkbox', 'multiselect'):
+            for w in getattr(self.at, kind):
+                label = str(w.label).lower()
+                key = str(w.key).lower()
+                if kind == 'multiselect':
+                    opts = [o for o in w.options if any(t in str(o).lower() for t in ('inflammation', '염증'))]
+                    if len(opts) == 1 and ('stx' in key or '특수' in label):
+                        matches.append((w, opts[0]))
+                elif ('stx' in key or 'tog_' in key) and any(t in label + ' ' + key for t in ('inflammation', '염증')):
+                    matches.append((w, True))
+        inventory = [(k, str(w.key), str(w.label)) for k in ('toggle', 'checkbox', 'multiselect', 'text_input') for w in getattr(self.at, k)]
+        self.assertEqual(len(matches), 1, f'Inflammation control: {len(matches)} matches; widgets={inventory}; warnings={[str(e.value) for e in self.at.warning]}; errors={[str(e.value) for e in self.at.error]}')
+        return matches[0]
+
+    def pct_widget(self):
+        matches = [w for w in self.at.text_input if 'pct' in str(w.key).lower() or 'procalcitonin' in str(w.label).lower() or '프로칼시토닌' in str(w.label)]
+        self.assertEqual(len(matches), 1, f'PCT input: {len(matches)} matches; inputs={[(str(w.key), str(w.label)) for w in self.at.text_input]}')
+        return matches[0]
+
+    def enable_inflammation(self, check_clean=False):
+        w, option = self.inflammation_control()
+        if check_clean:
+            self.assertFalse(w.value if option is True else option in w.value)
+        w.set_value(True if option is True else list(dict.fromkeys([*w.value, option])))
+        self.run_app()
+
+    def test_patient_isolation(self):
+        # Synthetic identities only; exercise actual sidebar switching in one session.
+        self.switch_profile('QA_ISO_A#7311')
+        self.adult(spo2=85, avpu='V')
+        self.text('ANC', 50)
+        self.text('cur_temp', 39.5)
+        self.text('p1_weight', 25)
+        self.widget('checkbox', 'vital_fever_history').set_value(True)
+        self.enable_inflammation()
+        self.pct_widget().set_value('12.5')
+        self.run_app()
+        a = self.report()
+        self.assertRegex(a, r'(?m)^- 판정: [^\n]*LEVEL 3')
+        self.assertRegex(a, r'(?m)^- ANC \(절대호중구\): 50(?:\.0)? ')
+        self.assertRegex(a, r'(?im)(?:Procalcitonin|PCT|프로칼시토닌)[^\n]*12\.5')
+        self.switch_profile('QA_ISO_B#7312')
+        for suffix in ('ANC', 'cur_temp', 'vital_spo2', 'p1_weight'):
+            self.assertIn(self.widget('text_input', suffix).value, ('', None), suffix)
+        self.assertFalse(self.widget('checkbox', 'vital_fever_history').value)
+        self.enable_inflammation(check_clean=True)
+        self.assertIn(self.pct_widget().value, ('', None))
+        self.adult()
+        self.text('ANC', 3500)
+        self.run_app()
+        self.independent_level(0)
+        self.assert_limited_report()
+        b = self.report()
+        self.assertRegex(b, r'(?m)^- ANC \(절대호중구\): 3500(?:\.0)? ')
+        for stale in ('SpO₂(%): 85', 'AVPU: V', 'Procalcitonin (ng/mL): 12.5', '발열성 호중구감소증', '최근 24시간 38℃ 이상 발열: 있음'):
+            self.assertNotIn(stale, b)
+        self.assertNotRegex(b, r'(?im)(?:Procalcitonin|PCT|프로칼시토닌)[^\n]*12\.5')
+        for profile in ('QA_ISO_A#7311', 'QA_ISO_B#7312'):
+            self.assertNotIn(profile, b)
+
+    def test_pain_score_and_hard_stop(self):
+        self.adult()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assertNotIn('통증 정도: 미입력', self.report())
+        self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
+        for score, level in ((0, 0), (1, 1), (6, 1), (7, 2), (10, 2), (0, 2)):
+            self.select('sym_pain_score', score)
+            self.run_app()
+            report = self.report()
+            self.assertRegex(report, rf'(?m)^- 판정: [^\n]*LEVEL {level} —')
+            self.assertIn(f'- 통증 정도: {score}/10점', report)
+            self.assertIn(f'통증 정도: {score}/10점', report.split('병원 전달용 텍스트', 1)[1])
+        self.text('vital_spo2', 85)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3 —')
+
+    def test_pain_profile_isolation(self):
+        self.switch_profile('QA_PAIN_A#7321')
+        self.adult()
+        self.select('sym_pain_score', 8)
+        self.run_app()
+        self.assertIn('- 통증 정도: 8/10점', self.report())
+        self.switch_profile('QA_PAIN_B#7322')
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
+        self.adult()
+        self.assert_limited_report()
+        self.assertNotIn('통증 정도: 미입력', self.report())
+        self.assertNotRegex(self.report(), r'통증 정도: \d+/10점')
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
+        self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
+
+    def test_pain_two_way_sync(self):
+        self.adult()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
+        self.select('sym_pain_score', 7)
+        self.run_app()
+        self.assertEqual(self.widget('selectbox', 'sym_pain_score_vitals').value, 7)
+        self.select('sym_pain_score_vitals', 3)
+        self.run_app()
+        self.assertEqual(self.widget('selectbox', 'sym_pain_score').value, 3)
+        self.assertIn('- 통증 정도: 3/10점', self.report())
+        self.select('sym_pain_score_vitals', None)
+        self.run_app()
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 2')
+
+    def test_pain_history_report_and_isolation(self):
+        self.switch_profile('QA_HISTORY_A#7331')
+        self.adult()
+        self.select('pain_history_onset', '오늘')
+        self.select('pain_history_duration', '수분')
+        self.select('pain_history_location', '복부')
+        self.run_app()
+        report = self.report()
+        for value in ('언제부터 아팠나요?: 오늘', '한 번 아플 때 얼마나 지속되나요?: 수분', '가장 아픈 위치: 복부'):
+            self.assertIn(value, report)
+            self.assertIn(value, report.split('병원 전달용 텍스트', 1)[1])
+        self.text('vital_spo2', 85)
+        self.run_app()
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 3 —')
+        self.switch_profile('QA_HISTORY_B#7332')
+        self.assertIsNone(self.widget('selectbox', 'pain_history_onset').value)
+        self.assertNotIn('통증 상세:', self.report())
+        self.assertNotIn('언제부터 아팠나요?: 오늘', self.report())
+        self.assertNotIn('한 번 아플 때 얼마나 지속되나요?: 수분', self.report())
+        self.assertNotIn('가장 아픈 위치: 복부', self.report())
+
+if __name__ == '__main__':
+    ast.parse((ROOT / 'app.py').read_text(encoding='utf-8-sig'))
+    unittest.main(verbosity=2)
