@@ -665,6 +665,30 @@ class Regression(unittest.TestCase):
         self.assertIn('의료기관에 상담',action_priority(1,[],show_low=True,oncology=False)[0])
         self.assertIn('치료팀에 상담',action_priority(1,[],show_low=True,oncology=True)[0])
 
+    def test_rc3_unknown_age_vital_guard(self):
+        from bloodmap_vital_p0 import vital_screen
+        from clinical_integration import assess_patient, severity_of
+        from types import SimpleNamespace
+        v = dict(adult_mode=True, sbp=160, dbp=120, rr=23, spo2=99, avpu='A', oxygen='실내공기')
+        def screen(**changes):
+            return vital_screen(dict(v, **changes), None, 120, 37.5, {})
+        result = screen()
+        self.assertEqual(result['severity'], 2)
+        self.assertAlmostEqual(result['map'], 133.3333333)
+        self.assertIn('확인된 연령', result['missing'])
+        for text in ('현저한 혈압 상승', '빈맥 가능', '빈호흡 가능', '복합 활력징후 이상'):
+            self.assertTrue(any(text in n for n in result['notes']), text)
+        for changes, expected in [({'dbp':119},1), ({'sbp':180,'dbp':80},2), ({'sbp':None},2), ({'dbp':None,'sbp':180},2), ({'adult_mode':False},0), ({'spo2':85},3), ({'dbp':170},1)]:
+            self.assertEqual(screen(**changes)['severity'],expected,changes)
+        self.assertEqual(vital_screen(v, None, 120, 37.5, {'chest_pain':True})['severity'],3)
+        self.assertFalse(any('성인 모드 조건부' in n for n in vital_screen(v, 12, 120, 37.5, {})['notes']))
+        state = dict(age_years=None,is_peds=False,vital_sbp=160,vital_dbp=120,vital_rr=23,vital_spo2=99,vital_avpu='A',vital_oxygen='실내공기')
+        for labs, expected in [({},2), ({'K':6.5},3)]:
+            level, notes, _ = assess_patient(labs,37.5,120,{'pain_score':3},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+            self.assertEqual(severity_of(level),expected)
+            self.assertTrue(any('현저한 혈압 상승' in n for n in notes))
+            self.assertTrue(any('eGFR 산출 보류' in n for n in notes))
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])
