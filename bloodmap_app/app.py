@@ -536,6 +536,8 @@ def normalize_platelet(raw, unit):
     return n, None
 
 
+from safety_precision import display_triage
+
 def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
     import clinical_integration as _ci
     from clinical_integration import assess_patient, persistent_safety_lock, severity_of, LABELS
@@ -660,7 +662,7 @@ def render_safety_lock_release(route, recheck=None):
     record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
     if record.get("severity", 0) < 2:
         return
-    st.error(f"🔒 Safety Lock — LEVEL {record['severity']} 유지 (현재 브라우저 세션)")
+    st.error(f"🔒 Safety Lock — {display_triage(record['severity'])} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
     with st.expander("Safety Lock 재평가 및 해제", expanded=True):
         if route == "home":
@@ -3207,7 +3209,7 @@ def _released_lock_history(state, key):
         prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
         causes = _report_reasons([prefix + " / ".join(item.get("reasons", []))])[0][len(prefix):]
         if causes == "기존 경보 기록 보존 — 잠금 유지": causes = "원본 감사 기록 참조"
-        lines.append(f"해제된 경보 LEVEL {item.get('severity')} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
+        lines.append(f"해제된 경보 {display_triage(item.get('severity'))} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
     return lines
 
 
@@ -3231,7 +3233,7 @@ def _report_partition(reasons):
 def _report_preview(level, reasons, vitals, pain, history_detail):
     # Use the same evaluated values as the export, never recalculate severity.
     st.markdown("### 현재 평가 요약")
-    (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
+    (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
     current, limits, history = _report_partition(reasons)
     for reason in current:
         st.write(reason)
@@ -3367,7 +3369,7 @@ def _build_hospital_summary(triage):
     fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("소아 증상", ped_summary), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
     chunks = [f"{label}:{value}" for label,value in fields if _report_present(value)]
     if labs_line: chunks.append(labs_line.removeprefix(" | "))
-    chunks.insert(0, f"응급도:{triage_level} — {risk_line}")
+    chunks.insert(0, f"응급도:{display_triage(triage_level, triage_reasons)} — {risk_line}")
     return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
 
 def _qr_payloads(text):
@@ -3496,7 +3498,7 @@ with t_report:
     for _slot, _route in ((_home_final_slot, "home"), (_vital_final_slot, "vitals")):
         with _slot:
             st.markdown("### 최종 응급도 (보고서·QR 동일)")
-            (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
+            (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
             for _reason in _shared_actions:
                 if _reason.startswith("최종 행동 지침:"):
                     st.write(_reason)
@@ -3757,7 +3759,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC15 (RC14 유지 · 소아 보고서 및 QR 보완)_")
+        lines.append("_보고서 빌드: RC16 (5단계 표시 · 기존 임상 안전 기준 유지)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
@@ -3771,7 +3773,7 @@ with t_report:
         # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
-        lines.append(f"- 판정: {level}")
+        lines.append(f"- 판정: {display_triage(level, reasons)}")
         if any(r.startswith("Safety Lock:") for r in reasons):
             lines.append("- 최종 판정은 기존 응급 경보 잠금을 포함합니다. 현재 독립 평가와 구분하세요.")
         _pain = st.session_state.get(wkey("sym_pain_score"))

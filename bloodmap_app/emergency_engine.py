@@ -158,8 +158,9 @@ VITAL_FIELDS = (("sbp","수축기 혈압(mmHg)"),("dbp","이완기 혈압(mmHg)"
                 ("spo2","SpO₂(%)"),("rr","호흡수(회/min)"),("crt","CRT(초)"))
 
 def vital_inputs(st, wkey):
-    return {k: st.session_state.get(wkey("vital_"+k)) for k in
-            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")}
+    return {**{k: st.session_state.get(wkey("vital_"+k)) for k in
+            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")},
+            "adult_mode": st.session_state.get(wkey("is_peds")) is False}
 
 def render_vitals(st,wkey):
     for k,label in VITAL_FIELDS:
@@ -279,8 +280,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if c is not None and c>2: flag(1,"CRT 지연: 측정 환경 및 말초 관류 재평가")
     if c is not None and c>=3 and (tach or symptoms.get("oliguria") or (number(lactate) or 0)>=2): flag(3,"말초 관류 저하 및 저혈압 동반: 쇼크 위험" if s is not None and low is not None and s<low and (d is None or d<s) else "말초 관류 저하 조합: 혈압과 무관하게 쇼크 가능")
     if symptoms.get("dyspnea") and o is not None and o<94: flag(3,"호흡곤란과 저산소혈증 동반")
-    if age is not None and age>=1:
-        if age<13:
+    if (age is not None and age>=1) or (age is None and v.get("adult_mode") is True):
+        if age is not None and age<13:
             # Lower of male/female Table 6 thresholds: conservative screen only.
             bs,bd=[(98,52),(100,55),(101,58),(102,60),(103,63),(105,66),(106,68),(107,69),(107,70),(108,72),(110,74),(113,75)][int(age)-1]
             ps,pd=number(v.get("bp95s")),number(v.get("bp95d"))
@@ -294,16 +295,12 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
                 severe=(s is not None and s>=140) or (d is not None and d>=90)
                 if severe: flag(2,"소아 현저한 혈압 상승: 즉시 평가")
         else:
-            bs,bd=120,80
+            bs,bd=(140,90) if age is None or age>=18 else (120,80)
             severe=(s is not None and s>=180) or (d is not None and d>=120)
             if severe: flag(2,"현저한 혈압 상승: 즉시 평가")
-            elif age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
+            elif age is not None and age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
         high=(s is not None and s>=bs) or (d is not None and d>=bd)
-        if high and age < 18: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
-        elif age >= 18 and ((s is not None and s >= 140) or (d is not None and d >= 90)):
-            flag(1,"혈압 상승: 안정 상태 재측정 및 임상 재평가 (확진 아님)")
-        elif high and age >= 18:
-            notes.append("혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)")
+        if high: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
         if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
