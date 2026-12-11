@@ -621,6 +621,50 @@ class Regression(unittest.TestCase):
         self.assertEqual(calcium_pair_status(6.5,None),'MISSING')
         self.assertEqual(summarize({}, {'Ca':0}, ['Ca'], lambda *_:'')['판정 보류'], ['Ca'])
 
+    def test_beta_calcium_and_independent_floor(self):
+        from safety_precision import calcium_held_text
+        from data_integrity_guard import calcium_normalize
+        from clinical_integration import assess_patient, severity_of
+        from types import SimpleNamespace
+        self.assertIn('5.5', calcium_held_text('5.5','미확인','iCa'))
+        self.assertIsNone(calcium_held_text('5.5','mg/dL','iCa'))
+        for raw, unit in [('6.5','mg/dL'), ('1.6','mmol/L'), ('3.2','mEq/L')]:
+            ca = calcium_normalize(raw,unit,analyte='Ca')['value']
+            level, _, _ = assess_patient({'Ca':ca},None,None,{},st=SimpleNamespace(session_state={'age_years':35}),wkey=lambda k:k,get_weights=lambda:{})
+            self.assertGreaterEqual(severity_of(level),2)
+        for raw in (None,'', '5.5'):
+            ca = calcium_normalize(raw,'미확인',analyte='Ca')['value']
+            level, _, _ = assess_patient({'Ca':ca,'K':6.5},None,None,{},st=SimpleNamespace(session_state={'age_years':35}),wkey=lambda k:k,get_weights=lambda:{})
+            self.assertEqual(severity_of(level),3)
+
+    def test_rc2_report_advisories(self):
+        from clinical_integration import assess_patient, severity_of, plain_reasons
+        from safety_precision import action_priority, independent_reason, oncology_action_context
+        from types import SimpleNamespace
+        state = dict(age_years=45, vital_sbp=140, vital_dbp=90, vital_spo2=97, vital_rr=23, vital_crt=2.5, vital_avpu='A', vital_oxygen='실내공기')
+        def evaluate(labs, temp, state):
+            return assess_patient(labs,temp,80,{'pain_score':4},st=SimpleNamespace(session_state=state),wkey=lambda k:k,get_weights=lambda:{})
+        level, reasons, _ = evaluate({},37.5,state)
+        self.assertEqual(severity_of(level),1)
+        self.assertTrue(any(r.startswith('복합 활력징후 재평가:') for r in reasons))
+        self.assertTrue(any(r.startswith('체온 37.5~37.9℃:') for r in reasons))
+        for temp in (37.49,38,365,None):
+            _, notes, _ = evaluate({},temp,state)
+            self.assertFalse(any(r.startswith('체온 37.5~37.9℃:') for r in notes))
+        for change in ({'age_years':12},{'age_years':None},{'vital_rr':18},{'vital_crt':None}):
+            _, notes, _ = evaluate({},37.5,dict(state,**change))
+            self.assertFalse(any(r.startswith('복합 활력징후 재평가:') for r in notes))
+        self.assertEqual(severity_of(evaluate({'K':6.5},37.5,state)[0]),3)
+        for n in range(4):
+            notes = independent_reason(['현재 독립 평가: LEVEL 3 (기존 잠금 적용 전)'],n)
+            out = action_priority(n,plain_reasons(notes),show_low=True,oncology=False)
+            self.assertEqual(sum(r.startswith('현재 독립 평가:') for r in out),1)
+            self.assertIn(f'현재 독립 평가: LEVEL {n} (기존 잠금 적용 전)',out)
+        self.assertFalse(oncology_action_context(state,lambda k:k))
+        self.assertTrue(oncology_action_context(dict(state,chemo_keys=['MTX']),lambda k:k))
+        self.assertIn('의료기관에 상담',action_priority(1,[],show_low=True,oncology=False)[0])
+        self.assertIn('치료팀에 상담',action_priority(1,[],show_low=True,oncology=True)[0])
+
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
         self.assertIn('최소 간격 미충족',review(20,160,5,0,3,'APAP')[1])

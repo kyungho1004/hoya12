@@ -36,7 +36,7 @@ def verify_release(root):
 LOCATION_OPTIONS = ('미확인', '자택·병원 외부', '의료기관 내부')
 
 
-def location_action(level, location=None):
+def location_action(level, location=None, *, oncology=None):
     from clinical_integration import severity_of
     n = int(level) if type(level) is int and 0 <= level <= 3 else severity_of(level)
     inside = location == LOCATION_OPTIONS[2]
@@ -51,17 +51,17 @@ def location_action(level, location=None):
                 '병원 밖이면 지금 바로 응급실로 가세요. 증상이 심하거나 안전한 이동이 어렵다면 119 신고. 병원 안이면 즉시 의료진에게 알리세요.')
     if n == 1:
         return ('담당 의료진에게 알리고 재평가를 받으세요.' if inside else
-                '치료팀에 상담하고 재평가를 받으세요. 필요시 응급실 진료를 권장합니다. 증상이 심해지면 즉시 응급 평가를 받으세요.')
+                ('치료팀에 상담하고 재평가를 받으세요.' if oncology is True else '의료기관에 상담하고 재평가를 받으세요.') + ' 필요시 응급실 진료를 권장합니다. 증상이 심해지면 즉시 응급 평가를 받으세요.')
     return '입력 정보만으로 안전을 보장할 수 없습니다. 기존 진료 계획을 따르고 새 증상이 있으면 의료진에게 알리세요.'
 
 
-def action_priority(level, reasons, location=None, *, show_low=False):
+def action_priority(level, reasons, location=None, *, show_low=False, oncology=None):
     """Presentation only: preserve raw evidence and all conditional safety advice."""
     from clinical_integration import severity_of
     n = int(level) if type(level) is int and 0 <= level <= 3 else severity_of(level)
     out = []
     if n >= 2 or (show_low and n == 1):
-        out.append('최종 행동 지침: ' + location_action(level, location))
+        out.append('최종 행동 지침: ' + location_action(level, location, oncology=oncology))
     for r in reasons:
         if r.startswith('최종 행동 지침:'):
             continue
@@ -114,3 +114,21 @@ def crp_held_text(raw, unit):
         # Numeric-only representation avoids injecting arbitrary text into exports.
         return f'원본 수치 {n:g} (단위 미확인) — 해석 보류; 임상 판정 제외'
     return None
+
+
+def calcium_held_text(raw, unit, analyte):
+    from data_integrity_guard import calcium_normalize
+    from emergency_engine import number
+    result = calcium_normalize(raw, unit, analyte=analyte)
+    if result['status'] == 'HOLD_UNIT':
+        return f"원본 수치 {number(raw):g} (단위 미확인) — 해석 보류; 임상 판정 제외"
+    return None
+
+
+def oncology_action_context(state, wkey):
+    # Wording only; absent diagnosis does not establish absence of cancer.
+    return bool(state.get("chemo_keys") or state.get("onco_disease") or state.get(wkey("p_triage_oncology")) == "예")
+
+
+def independent_reason(reasons, current):
+    return [r for r in reasons if not r.startswith("현재 독립 평가:")] + [f"현재 독립 평가: LEVEL {current} (기존 잠금 적용 전)"]
