@@ -3124,6 +3124,52 @@ def _report_reasons(reasons):
     return out
 
 
+def _report_partition(reasons):
+    """Presentation only: unknown reasons remain visible, never discarded."""
+    current, limits, history = [], [], []
+    for reason in dict.fromkeys(reasons):
+        if reason.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"):
+            history.append(reason)
+        elif reason.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:",
+                "활력징후 미평가/미확인:", "eGFR 산출 보류:",
+                "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+                "통증 정도 미평가/미확인", "통증 지속시간 미평가/미확인",
+                "통증 상세 문진 미확인:")):
+            limits.append(reason)
+        else:
+            current.append(reason)
+    return current, limits, history
+
+
+def _report_preview(level, reasons, vitals, pain, history_detail):
+    # Use the same evaluated values as the export, never recalculate severity.
+    st.markdown("### 현재 평가 요약")
+    (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(str(level))
+    current, limits, history = _report_partition(reasons)
+    for reason in current:
+        st.write(reason)
+    if pain is not None:
+        st.metric("통증 (NRS)", f"{pain}/10")
+    if _report_present(history_detail):
+        st.write(history_detail)
+    if vitals:
+        st.markdown("#### 입력된 활력징후")
+        for start in range(0, len(vitals), 3):
+            cols = st.columns(3)
+            for col, line in zip(cols, vitals[start:start+3]):
+                label, sep, value = line.partition(": ")
+                col.metric(label if sep else "활력", value if sep else line)
+    if history:
+        with st.expander("이전 응급 경보 기록 (현재 소견과 구분)", expanded=False):
+            for reason in history:
+                st.write(reason)
+    if limits:
+        st.markdown("#### 평가 제한")
+        for reason in limits:
+            st.caption(reason)
+    st.caption("입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
+
+
 def _build_hospital_summary(triage):
     labs = st.session_state.get(wkey("labs_dict"), {}) or {}
     temp = st.session_state.get(wkey("cur_temp"))
@@ -3229,7 +3275,7 @@ def _build_hospital_summary(triage):
     fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
     chunks = [f"{label}:{value}" for label,value in fields if _report_present(value)]
     if labs_line: chunks.append(labs_line.removeprefix(" | "))
-    chunks.append(f"응급도:{triage_level} — {risk_line}")
+    chunks.insert(0, f"응급도:{triage_level} — {risk_line}")
     return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
 
 def _qr_image_bytes(text: str) -> bytes:
@@ -3556,9 +3602,16 @@ with t_report:
                 sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))
 
+        from clinical_integration import plain_reasons
+        from safety_precision import action_priority, oncology_action_context
+        from bloodmap_vital_p0 import vital_inputs, vital_screen
+        _preview_reasons = _report_reasons(action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey)))
+        _preview_vitals = _report_vitals(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{}))
+        _report_preview(level, _preview_reasons, _preview_vitals, st.session_state.get(wkey("sym_pain_score")), _pain_history_summary())
         st.markdown("### 🏥 병원 전달용 요약 + QR")
         qr_text = _build_hospital_summary((level, reasons, contrib))
-        st.code(qr_text, language="text")
+        with st.expander("병원 전달용 텍스트 보기", expanded=False):
+            st.code(qr_text, language="text")
         qr_png = _qr_image_bytes(qr_text)
         if qr_png:
             st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", width=320)
@@ -3592,11 +3645,20 @@ with t_report:
             lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
         from clinical_integration import plain_reasons
         from safety_precision import action_priority, oncology_action_context
-        for reason in _report_reasons(action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))):
+        _current, _limits, _history = _report_partition(_preview_reasons)
+        for reason in _current:
             lines.append(f"- {reason}")
+        if _limits:
+            lines.append("\n### 평가 제한 사항")
+            lines.extend(f"- {reason}" for reason in _limits)
+        if _history:
+            lines.append("\n### 이전 응급 경보 기록")
+            lines.extend(f"- {reason}" for reason in _history)
         lines.append("\n### 의료진용 상세 평가")
+        _shown = set(_preview_reasons)
         for reason in _report_reasons(reasons):
-            lines.append(f"- {reason}")
+            if reason not in _shown:
+                lines.append(f"- {reason}")
         lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
         lines.append("")
 
@@ -3728,7 +3790,8 @@ with t_report:
         lines.append("")
 
         md = "\n".join(lines)
-        st.code(md, language="markdown")
+        with st.expander("전체 보고서 / 의료진용 상세 평가", expanded=False):
+            st.code(md, language="markdown")
         st.download_button("💾 보고서 .md 다운로드", data=md.encode("utf-8"), file_name="bloodmap_report.md", mime="text/markdown")
         txt_data = md.replace("**", "")
         st.download_button("📝 보고서 .txt 다운로드", data=txt_data.encode("utf-8"), file_name="bloodmap_report.txt", mime="text/plain")
