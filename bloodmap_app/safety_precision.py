@@ -20,7 +20,7 @@ def capture_episode(record, severity, labs, reasons, *, vitals=None):
 
 def verify_release(root):
     root = Path(root)
-    result = {'release': 'RC15', 'ok': False, 'modules': {}}
+    result = {'release': 'RC16', 'ok': False, 'modules': {}}
     try:
         manifest = json.loads((root / 'clinical_release.json').read_text(encoding='utf-8'))
         required = {'app.py','clinical_integration.py','special_tests.py','emergency_engine.py','bloodmap_vital_p0.py','renal_guard.py','safety_precision.py','patient_summary.py','lab_trend.py','data_integrity_guard.py'}
@@ -61,9 +61,16 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
     """Presentation only: preserve raw evidence and all conditional safety advice."""
     from clinical_integration import severity_of
     n = int(level) if type(level) is int and 0 <= level <= 3 else severity_of(level)
+    # A retained lock is an independent minimum action floor. Legacy locks
+    # use 2/3; rendered locks use 4/5. Historical notes are not active locks.
+    import re
+    for reason in reasons:
+        match = re.match(r'Safety Lock: LEVEL ([2345])\b', reason)
+        if match:
+            n = max(n, 3 if match.group(1) in ('3', '5') else 2)
     out = []
     if n >= 2 or (show_low and n == 1):
-        out.append('최종 행동 지침: ' + location_action(level, location, oncology=oncology))
+        out.append('최종 행동 지침: ' + location_action(n, location, oncology=oncology))
     if n == 1 and show_low and any(r.startswith('병력·증상 통합:') for r in reasons):
         out[0] = '최종 행동 지침: 신속히 대면 진찰을 받으세요. 증상이 악화되거나 실신·심한 호흡곤란이 생기면 즉시 응급 평가를 받으세요.' if location != LOCATION_OPTIONS[2] else '최종 행동 지침: 담당 의료진에게 신속히 알리고 대면 평가를 받으세요.'
     for r in reasons:
@@ -76,16 +83,18 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
         ):
             continue
         if n >= 2 and r == '생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.':
-            r = '생명 위협 가능: ICU/PICU 협진 고려.'
+            r = '신속한 응급 평가 필요; 중환자실 입실 여부는 담당 의료진이 별도로 판단합니다.'
         if n >= 2 and r.startswith('생명 위협 가능: 병원 밖에서는 즉시 119 신고. 검사 입력을 기다리지 마세요.'):
-            r = '생명 위협 가능: 검사 입력으로 평가 지연 금지. ICU/PICU 협진 고려; 입실 확정 아님.'
+            r = '검사 입력으로 응급 평가를 지연하지 마세요. 중환자실 입실 여부는 별도 임상 판단입니다.'
         if n >= 2 and location == LOCATION_OPTIONS[2] and not r.startswith('이전 평가 기록'):
-            r = r.replace('즉시 119 및 소생 평가', '즉시 의료진 호출 및 소생 평가').replace('즉시 119 또는 의료기관 내 응급 평가', '즉시 의료진 호출 및 응급 평가').replace('즉시 119 및 응급 평가', '즉시 의료진 호출 및 응급 평가').replace('즉시 119', '즉시 의료진 호출')
+            r = r.replace('즉시 119 및 소생 평가', '즉시 의료진 호출 및 소생 평가').replace('즉시 119 또는 의료기관 내 응급 평가', '즉시 의료진 호출 및 응급 평가').replace('즉시 119 및 응급 평가', '즉시 의료진 호출 및 응급 평가').replace('즉시 119', '즉시 의료진 호출').replace('및 119 필요', '및 의료진 호출 필요')
         if n >= 2 and not r.startswith('이전 평가 기록'):
             # Only known unconditional lower-priority phrases; retain clinical facts.
             r = r.replace('오늘 중 치료팀 상담·재평가', '최종 응급 행동 지침에 따라 평가')
             r = r.replace('치료팀에 신속히 문의', '최종 응급 행동 지침에 따라 의료진 문의')
             r = r.replace('치료팀에 신속히 연락하여 재검', '최종 응급 행동 지침에 따라 의료진 연락 및 재검')
+        if r.startswith('Safety Lock: LEVEL '):
+            r = re.sub(r'^Safety Lock: LEVEL ([23])\b', lambda m: 'Safety Lock: LEVEL ' + {'2':'4','3':'5'}[m.group(1)], r)
         if r not in out: out.append(r)
     return sorted(out, key=reason_priority) if n >= 2 else out
 
@@ -135,4 +144,20 @@ def oncology_action_context(state, wkey):
 
 
 def independent_reason(reasons, current):
-    return [r for r in reasons if not r.startswith("현재 독립 평가:")] + [f"현재 독립 평가: LEVEL {current} (기존 잠금 적용 전)"]
+    return [r for r in reasons if not r.startswith("현재 독립 평가:")] + [f"현재 독립 평가: {display_triage(current, [r for r in reasons if not r.startswith('Safety Lock:')])} (기존 잠금 적용 전)"]
+
+
+def display_triage(level, reasons=()):
+    """RC16 presentation mapping; legacy clinical floors and lock storage unchanged."""
+    from clinical_integration import severity_of
+    n = level if type(level) is int and 0 <= level <= 3 else severity_of(level)
+    import re
+    for reason in reasons:
+        match = re.match(r'Safety Lock: LEVEL ([2345])\b', str(reason))
+        if match:
+            n = max(n, 3 if match.group(1) in ('3', '5') else 2)
+    urgent_review = any(str(r).startswith('병력·증상 통합:') for r in reasons)
+    if n == 0: return 'LEVEL 1 — 평가 제한 / 안전 보장 아님'
+    if n == 1: return 'LEVEL 3 — 신속 평가' if urgent_review else 'LEVEL 2 — 주의 및 재평가'
+    if n == 2: return 'LEVEL 4 — 응급 평가'
+    return 'LEVEL 5 — 즉각 응급 평가'
