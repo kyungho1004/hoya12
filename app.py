@@ -1064,7 +1064,7 @@ def build_peds_notes(
     return "\n".join(lines)
 
 # ---------- Tabs ----------
-tab_labels = ["🏠 홈", "🩺 활력징후", "📋 통증 양상", "👶 소아 증상", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
+tab_labels = ["🏠 홈", "🩺 활력징후", "📋 통증 및 증상", "👶 소아 증상", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
 # [PATCH] Native tab state, where supported; never force navigation from hidden tabs.
 import inspect as _tab_inspect
 _tab_params = _tab_inspect.signature(st.tabs).parameters
@@ -1191,13 +1191,13 @@ def _shared_checkbox(name, label, route):
 
 with t_home:
     _home_final_slot = st.container()
-    st.caption("위 탭에서 활력징후, 통증 양상, 소아 증상을 입력하세요. 입력한 내용은 함께 평가됩니다.")
+    st.caption("위 탭에서 활력징후, 통증 및 증상, 소아 증상을 입력하세요. 입력한 내용은 함께 평가됩니다.")
     from safety_precision import LOCATION_OPTIONS
     st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
 
 with t_pain:
     _pain_alert = st.container()
-    st.subheader("통증 양상")
+    st.subheader("통증 및 증상")
     _render_pain_score(wkey("sym_pain_score"))
     _pain_final_slot = st.container()
     _render_pain_history()
@@ -1220,7 +1220,7 @@ with t_vitals:
     render_vitals(st,wkey)
     st.caption(temperature_guidance(temp))
     _vital_final_slot = st.container()
-    with st.expander("위험 증상과 병력 확인 · 통증 양상 탭과 연동"):
+    with st.expander("위험 증상과 병력 확인 · 통증 및 증상 탭과 연동"):
         _render_clinical_history("vitals")
         _render_shared_symptoms("vitals")
     from bloodmap_vital_p0 import render_independent_triage
@@ -1809,18 +1809,48 @@ def lab_ref(is_peds: bool):
 LAB_DISPLAY_EXTRA = {"K": (3.5, 5.5), "iCa": (1.12, 1.32), "Mg": (1.7, 2.4),
                      "Cl": (98, 107), "HCO3": (22, 29)}
 
-def lab_reference_caption(abbr, is_peds, age):
-    if age is None or age < 1 or (age < 18) != bool(is_peds):
-        return "참고범위: 연령별 검사실 기준 확인 (간이 범위 적용 보류)"
-    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+def lab_display_range(abbr, is_peds, age, sex=None):
+    # Mayo Clinic Laboratories serum URIC (8440) and LD (8344), completed years.
+    if age is None or not 1 <= age <= 120 or (age < 18) != bool(is_peds):
+        return None
+    if abbr == "LDH":
+        bands = [(4,160,370),(7,145,345),(10,143,290),(13,120,293),
+                 (16,110,283),(18,105,233),(121,122,222)]
+    elif abbr == "UA":
+        if sex == "남성":
+            bands = [(11,2.4,5.4),(12,2.7,5.9),(13,3.1,6.4),(14,3.4,6.9),
+                     (15,3.7,7.4),(16,4,7.8),(121,3.7,8)]
+        elif sex == "여성":
+            bands = [(2,2.1,4.9),(3,2.1,5),(4,2.2,5.1),(5,2.3,5.2),(6,2.3,5.3),
+                     (7,2.3,5.4),(9,2.3,5.5),(11,2.3,5.7),(12,2.3,5.8),(13,2.3,5.9),(121,2.7,6.1)]
+        else:
+            return None
+    else:
+        return lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    return next((lo,hi) for end,lo,hi in bands if age < end)
+
+
+def lab_reference_caption(abbr, is_peds, age, sex=None):
+    if age is None:
+        return "비교 보류 · 프로필에 나이를 입력하세요."
+    if age < 1:
+        return "비교 보류 · 영아는 검사결과지의 월령별 범위를 확인하세요."
+    if (age < 18) != bool(is_peds):
+        return "비교 보류 · 나이와 소아 기준 설정을 확인하세요."
+    rng = lab_display_range(abbr, is_peds, age, sex)
     if rng is None:
-        return "참고범위: 연령·검사실 기준 확인 (고정 범위 미설정)"
+        if abbr == "UA":
+            return "비교 보류 · 요산 참고범위에 적용할 성별을 선택하세요."
+        return "비교 보류 · 검사결과지의 참고범위를 확인하세요."
+    if abbr in ("UA", "LDH"):
+        basis = " · " + sex if abbr == "UA" else ""
+        return f"간이 참고범위: {rng[0]:g} ~ {rng[1]:g}{LAB_UNITS[abbr]} (Mayo · 만 {int(age)}세{basis})"
     lo, hi = rng
     # K=5.5 is the existing warning boundary, not a normal inclusive upper limit.
     upper = f"< {hi:g}" if abbr == "K" else f"{hi:g}"
     return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (연령·성별·검사실 기준 우선; 정상 확정 아님)"
 
-def lab_display_status(abbr, value, is_peds, age):
+def lab_display_status(abbr, value, is_peds, age, sex=None):
     """Display only; never changes clinical severity or validated values."""
     import math
     if value is None or value == "":
@@ -1834,14 +1864,12 @@ def lab_display_status(abbr, value, is_peds, age):
         return "입력 확인 필요 — 판정 보류"
     if age is None or age < 1 or (age < 18) != bool(is_peds):
         return ("참고범위 판정 보류 — 독립 응급 경보 별도 확인" if abbr in ("Ca", "P", "Hb", "AST", "ALT") else "연령별 기준 확인 — 판정 보류")
-    if abbr == "LDH" and n < 100:
-        return "낮을 가능성 — 단위·검사실 기준 확인"
-    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    rng = lab_display_range(abbr, is_peds, age, sex)
     if rng is None:
         return "검사실 기준 확인 — 판정 보류"
     lo, hi = rng
-    if n < lo: return "⬇️ 간이 기준보다 낮음"
-    if n > hi or (abbr == "K" and n == hi): return "⬆️ 간이 기준보다 높음"
+    if n < lo: return f"⬇️ 간이 기준보다 낮음 · 하한 {lo:g}{LAB_UNITS[abbr]}"
+    if n > hi or (abbr == "K" and n == hi): return f"⬆️ 간이 기준보다 높음 · 상한 {hi:g}{LAB_UNITS[abbr]}"
     return "간이 범위 내 — 정상 확정 아님"
 
 
@@ -1862,7 +1890,7 @@ def lab_validate(abbr: str, val, is_peds: bool):
 
 
 with t_labs:
-    st.subheader("피수치 입력 — 붙여넣기 지원 (견고)")
+    st.subheader("피수치 입력")
     st.caption("예: 'WBC: 4.5', 'Hb 12.3', 'PLT, 200', 'Na 140 mmol/L'…")
 
     auto_is_peds = bool(st.session_state.get(wkey("is_peds"), False))
@@ -1892,7 +1920,9 @@ with t_labs:
         ("BUN", "BUN"),
     ]
     order += EXTRA_LABS
-    st.caption("소아 참고범위는 간이 범위입니다. 연령·성별·검사실별 참고치가 우선이며 정상 판정이 아닙니다.")
+    st.caption("결과지에 적힌 참고범위가 우선입니다. 아래는 항목별 간이 비교이며, 범위 안팎만으로 건강 상태나 응급도를 판단할 수 없습니다.")
+    _lab_overview = st.container()
+    _lab_groups = {"높음": [], "낮음": [], "범위 내": [], "비교 보류": []}
     with st.expander("📋 검사값 붙여넣기(자동 인식)", expanded=False):
         pasted = st.text_area("예: WBC: 4.5\nHb 12.3\nPLT, 200\nNa 140 mmol/L", height=120, key=wkey("labs_paste"))
         if st.button("붙여넣기 파싱 → 적용", key=wkey("parse_paste")):
@@ -1935,6 +1965,9 @@ with t_labs:
     from data_integrity_guard import normalize_crp, validate_labs, calcium_normalize
     from renal_guard import confirmed_age
     reference_age = confirmed_age(st.session_state, wkey)
+    ref_sex = st.selectbox("요산(UA) 참고범위에 적용할 성별", ["미확인", "남성", "여성"], key=wkey("ua_ref_sex_v1"),
+                           help="검사결과지의 성별 기준을 선택하세요. 요산 비교에만 쓰이며 eGFR 설정은 바뀌지 않습니다.")
+    st.caption("만 1세 이상 혈청 기준 출처 · Mayo Clinic Laboratories [요산](https://www.mayocliniclabs.com/test-catalog/overview/8440) · [LDH](https://www.mayocliniclabs.com/test-catalog/overview/8344)")
     cols = st.columns(4)
     values = {}
     input_errors = []
@@ -1953,7 +1986,7 @@ with t_labs:
             if abbr == "CRP": unit = " (" + crp_unit + ")"
             if abbr in ca_units: unit = " (" + ca_units[abbr] + ")"
             val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
-            st.caption(lab_reference_caption(abbr, use_peds, reference_age))
+            st.caption(lab_reference_caption(abbr, use_peds, reference_age, ref_sex))
             plt_error = None
             if abbr == "PLT" and str(val).strip():
                 values[abbr], plt_error = normalize_platelet(val, plt_unit)
@@ -1986,7 +2019,23 @@ with t_labs:
                 input_errors.append(msg)
                 st.warning(msg)
             if str(val).strip():
-                st.caption(lab_display_status(abbr, values[abbr], use_peds, reference_age))
+                status = lab_display_status(abbr, values[abbr], use_peds, reference_age, ref_sex)
+                group = ("낮음" if status.startswith("⬇") else "높음" if status.startswith("⬆")
+                         else "범위 내" if status.startswith("간이 범위 내") else "비교 보류")
+                _lab_groups[group].append(abbr)
+                if group in ("높음", "낮음"):
+                    st.markdown(f"**{status}**")
+                elif group == "범위 내":
+                    st.markdown("**간이 범위 내**")
+                else:
+                    st.caption(status)
+    if any(_lab_groups.values()):
+        with _lab_overview:
+            st.markdown("#### 입력한 검사값 비교")
+            for label, names in _lab_groups.items():
+                if names:
+                    st.markdown(f"**{label} {len(names)}개**　" + " · ".join(names))
+            st.caption("미입력 항목은 제외했습니다. 응급도는 홈의 통합 평가를 확인하세요.")
     from emergency_engine import sanitize_labs
     st.session_state[wkey("lab_input_errors")] = input_errors
     labs_dict, _ = sanitize_labs(st.session_state.get(wkey("labs_dict"), {}))
@@ -3560,7 +3609,7 @@ with t_report:
     _summary_names = list(LAB_UNITS)
     _summary_raw = {k: st.session_state.get(wkey(k)) for k in _summary_names}
     _summary_groups = _patient_summary(labs, _summary_raw, _summary_names,
-        lambda k, v: lab_display_status(k, v, use_peds, reference_age))
+        lambda k, v: lab_display_status(k, v, use_peds, reference_age, ref_sex))
     _render_patient_summary(st, _summary_groups, severity_of(level))
     col_report, col_side = st.columns([2, 1])
 
@@ -3929,7 +3978,7 @@ with t_report:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
                 unit = LAB_UNITS.get(abbr, "")
                 if v not in (None, ""):
-                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit} | {lab_reference_caption(abbr, use_peds, reference_age)} | {lab_display_status(abbr, v, use_peds, reference_age)}")
+                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit} | {lab_reference_caption(abbr, use_peds, reference_age, ref_sex)} | {lab_display_status(abbr, v, use_peds, reference_age, ref_sex)}")
                 elif str(st.session_state.get(wkey(abbr), "") or "").strip():
                     from safety_precision import crp_held_text
                     held = crp_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey("crp_input_unit_v1"))) if abbr == "CRP" else None
@@ -4389,7 +4438,7 @@ _label_by_route = {
     "home": "🏠 홈",
     "peds": "👶 소아 증상",
     "vitals": "🩺 활력징후",
-    "pain": "📋 통증 양상",
+    "pain": "📋 통증 및 증상",
     "dx": "🧬 암 선택",
     "chemo": "💊 항암제(진단 기반)",
     "labs": "🧪 피수치 입력",
