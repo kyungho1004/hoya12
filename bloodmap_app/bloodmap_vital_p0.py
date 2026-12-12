@@ -257,7 +257,7 @@ def render_independent_triage(st, wkey, age, hr, temp):
     temp = st.session_state.get(wkey("cur_temp"), temp)
     level, reasons, result = independent_triage(vital_inputs(st,wkey), age, hr, temp, symptoms)
     st.subheader("활력징후·응급 증상 평가")
-    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 홈에서 선택한 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
+    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 공유된 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
     if age is None:
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
     values = result["values"]
@@ -265,8 +265,8 @@ def render_independent_triage(st, wkey, age, hr, temp):
     from safety_precision import display_triage
     show = st.error if result["severity"] >= 2 else st.warning if result["severity"] else st.info
     show("활력징후·증상 단독 평가 · " + display_triage(level, reasons))
-    from safety_precision import action_priority
-    for reason in action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True):
+    from safety_precision import oncology_action_context, pain_action_context, action_priority
+    for reason in action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey)):
         st.write("• " + reason)
     if result["map"] is not None:
         st.caption(f"추정 평균동맥압(MAP): {result['map']:.1f} mmHg")
