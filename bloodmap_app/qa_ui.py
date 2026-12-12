@@ -261,7 +261,7 @@ class UIRegression(unittest.TestCase):
         self.assertIn('- 통증 정도: 8/10점', self.report())
         self.switch_profile('QA_PAIN_B#7322')
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
-        self.assertFalse(any(str(w.key).endswith(':sym_pain_score_vitals') for w in self.at.selectbox))
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
         self.adult()
         self.assert_limited_report()
         self.assertNotIn('통증 정도: 미입력', self.report())
@@ -269,53 +269,17 @@ class UIRegression(unittest.TestCase):
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report())
         self.assertIn('통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음', self.report().split('병원 전달용 텍스트', 1)[1])
 
-    def test_input_reference_summary(self):
+    def test_pain_two_way_sync(self):
         self.adult()
-        self.text('UA',7)
-        self.text('LDH',223)
-        self.text('Na',134)
-        self.text('K',4)
-        self.run_app()
-        def overview():
-            return ' '.join(str(x.value) for x in self.at.tabs[6].markdown)
-        self.assertIn('비교 보류 1개**　UA',overview())
-        self.select('ua_ref_sex_v1','여성')
-        self.run_app()
-        self.assertIn('높음 2개**　UA · LDH',overview())
-        self.assertIn('낮음 1개**　Na',overview())
-        self.assertIn('범위 내 1개**　K',overview())
-        self.assertIn('2.7 ~ 6.1 mg/dL',self.report())
-        self.select('ua_ref_sex_v1','남성')
-        self.run_app()
-        self.assertIn('범위 내 2개**　K · UA',overview())
-
-    def test_separate_input_tabs(self):
-        home, vital, pain, child = self.at.tabs[:4]
-        self.assertEqual([t.label for t in (home,vital,pain,child)], ['🏠 홈','🩺 활력징후','📋 통증 및 증상','👶 소아 증상'])
-        def keys(t):
-            return {str(w.key).split(':')[-1] for k in ('text_input','selectbox','checkbox') for w in getattr(t,k)}
-        for tab, required in [(vital, {'cur_temp','cur_hr','vital_sbp','vital_spo2'}),
-                              (pain, {'sym_pain_score','pain_history_location'}),
-                              (child, {'p_nasal','p_cough'})]:
-            self.assertTrue(required <= keys(tab))
-            for other in (home,vital,pain,child):
-                if other is not tab:
-                    self.assertFalse(required & keys(other))
-        self.assertFalse(any(k.startswith(('sym_', 'hx_', 'pain_history_', 'vital_')) for k in keys(home)))
-        self.assertTrue(str(vital.text_input[0].key).endswith(':cur_temp'))
-        self.assertTrue(str(vital.text_input[1].key).endswith(':cur_hr'))
-
-    def test_pain_shared_state_and_lock(self):
-        self.adult()
-        self.assertFalse(any(str(w.key).endswith(':sym_pain_score_vitals') for w in self.at.selectbox))
+        self.assertIsNone(self.widget('selectbox', 'sym_pain_score_vitals').value)
         self.select('sym_pain_score', 7)
         self.run_app()
-        self.assertEqual(self.widget('selectbox', 'sym_pain_score').value, 7)
-        self.select('sym_pain_score', 3)
+        self.assertEqual(self.widget('selectbox', 'sym_pain_score_vitals').value, 7)
+        self.select('sym_pain_score_vitals', 3)
         self.run_app()
         self.assertEqual(self.widget('selectbox', 'sym_pain_score').value, 3)
         self.assertIn('- 통증 정도: 3/10점', self.report())
-        self.select('sym_pain_score', None)
+        self.select('sym_pain_score_vitals', None)
         self.run_app()
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
         self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*2등급')

@@ -257,7 +257,7 @@ def render_independent_triage(st, wkey, age, hr, temp):
     temp = st.session_state.get(wkey("cur_temp"), temp)
     level, reasons, result = independent_triage(vital_inputs(st,wkey), age, hr, temp, symptoms)
     st.subheader("활력징후·응급 증상 평가")
-    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 공유된 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
+    st.caption("혈액검사·암 진단·항암제 입력 없이 평가합니다. 홈에서 선택한 응급 증상도 반영합니다. 검사 기반 위험은 별도 통합 평가 대상입니다.")
     if age is None:
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
     values = result["values"]
