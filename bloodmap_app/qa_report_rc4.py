@@ -1,5 +1,6 @@
 import ast
 import unittest
+from safety_precision import display_triage
 from pathlib import Path
 from renal_guard import evaluate as renal_evaluate, summary as renal_summary
 from bloodmap_vital_p0 import vital_screen
