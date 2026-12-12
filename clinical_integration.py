@@ -1,6 +1,8 @@
 """P0 conservative integration; no new diagnostic thresholds or treatment orders."""
 import re
 
+TRIAGE_RUNTIME_REVISION = "RC8"
+
 LABELS = ('⚪ LEVEL 0 — 평가 제한 / 안전 보장 아님', '🟧 LEVEL 1 — 주의 및 재평가', '🚨 LEVEL 2 — 응급', '🚨 LEVEL 3 — 중환자 고위험')
 
 def severity_of(level):
@@ -487,6 +489,90 @@ def plain_reasons(reasons):
     return result
 
 
+# RC12 provisional symptom/history screening; clinical validation required.
+HISTORY_FIELDS = (
+    ('trauma','최근 다치거나 몸에 무리가 간 적',('없음','있음')),
+    ('trauma_time','외상 시점',('오늘','2~7일 전','1~4주 전','1개월 이상 전')),
+    ('mechanism','손상 기전',('낙상','교통사고','충돌','압궤','무거운 물건 들기','무리한 운동','기타')),
+    ('site','손상 부위',('머리·목','가슴','복부','등·척추','사지','여러 부위','기타')),
+    ('major_trauma','큰 충격·고위험 외상',('없음','있음')),
+    ('surgery','최근 수술·시술',('없음','있음')),
+    ('surgery_time','수술·시술 시점',('오늘','2~7일 전','1~4주 전','1개월 이상 전')),
+    ('surgery_site','수술·시술 부위',('머리·목','가슴','복부','척추','사지','기타')),
+    ('anticoag','항응고제·항혈소판제 복용',('없음','있음')),
+    ('immobile','최근 장기간 움직이지 못함',('없음','있음')),
+    ('cardiac','심혈관질환 병력',('없음','있음')),
+    ('immune','면역저하·항암치료',('없음','있음')),
+    ('infection','최근 감염·입원',('없음','있음')),
+    ('allergy','약물·기타 알레르기 병력',('없음','있음')),
+    ('syncope','현재 또는 이번 증상 중 실신',('없음','있음')),
+    ('sweat','현재 식은땀·창백',('없음','있음')),
+    ('breath','현재 심한 호흡곤란',('없음','있음')),
+    ('bleed','현재 멈추지 않는 심한 출혈',('없음','있음')),
+    ('neuro','현재 새로 발생한 마비·감각 이상',('없음','있음')),
+    ('bladder','새로 발생한 배뇨·배변 조절 장애',('없음','있음')),
+)
+
+def history_screen(state, wkey, symptoms, pain, temp, *, adult_review=False):
+    from emergency_engine import number
+    h = {k: state.get(wkey('hx_'+k)) for k,_,_ in HISTORY_FIELDS}
+    yes = lambda k: h.get(k) == '있음'
+    n, notes = 0, []
+    def add(level, message):
+        nonlocal n
+        n = max(n, level)
+        notes.append('병력·증상 통합: '+message)
+    score = number(symptoms.get('pain_score'))
+    active = score is not None and 0 < score <= 10
+    loc = pain.get('location') if active else None
+    chest = loc == '가슴' or symptoms.get('chest_pain') is True
+    back = loc == '등·허리'
+    abd = loc == '복부' or symptoms.get('abdominal_pain') is True
+    radiation = pain.get('radiation') if active else None
+    sudden = active and pain.get('start') == '갑자기'
+    pleuritic = active and pain.get('worse') == '호흡·기침'
+    t = number(temp)
+    fever = t is not None and 38 <= t <= 45
+    if any(yes(k) for k in ('breath','bleed','neuro')):
+        add(3,'심한 호흡곤란·심한 출혈·새 신경학적 이상 중 확인된 위험 증상: 즉시 응급 평가')
+    if yes('syncope'):
+        add(3 if chest or back or abd or yes('trauma') else 2,'이번 증상 중 실신: 즉시 응급 평가')
+    if yes('major_trauma'):
+        add(3,'고위험 외상: 즉시 응급 평가')
+    if yes('trauma'):
+        if h['site'] in ('머리·목','가슴','복부','등·척추','여러 부위') and (active or yes('anticoag')):
+            add(2,'외상 후 통증 또는 출혈 위험: 내부 손상 감별 필요')
+        elif active: add(1,'외상 후 통증: 대면 진찰 필요')
+    if yes('surgery') and (fever or chest or symptoms.get('dyspnea') is True or (active and score >= 7)):
+        add(2,'수술·시술력과 발열/흉통/호흡곤란/심한 통증: 수술 시점 및 합병증 확인')
+    if (yes('immobile') or yes('surgery')) and (pleuritic or symptoms.get('dyspnea') is True):
+        add(2,'부동·수술력과 호흡 관련 증상: 혈전색전증 등 감별 필요')
+    if yes('immune') and fever: add(2,'면역저하와 발열: 즉시 치료팀 연락 및 응급 평가')
+    if chest and sudden and radiation == '예 — 등':
+        add(2,'갑작스러운 흉통과 등 방사통: 급성 대동맥증후군 등 감별 필요')
+    if chest and yes('sweat'): add(2,'흉통과 식은땀·창백: 급성 심혈관질환 감별 필요')
+    if abd and radiation == '예 — 등':
+        add(2 if sudden and score >= 7 else 1,'복통과 등 방사통: 복부·혈관 질환 감별, 신속한 대면 진찰 필요')
+    if pleuritic and (chest or back or abd):
+        message = '호흡·기침 연관 통증: 흉벽·흉막·복부 원인 감별 필요'
+        # RC16 provisional display rule. Preserve the floor and same-day review.
+        negatives = ('trauma','surgery','syncope','sweat','breath','bleed','neuro','bladder')
+        if (adult_review and back and not chest and not abd and score in (1, 2, 3)
+                and pain.get('start') == '서서히' and not fever and not n
+                and not symptoms.get('dyspnea')
+                and all(h.get(k) == '없음' for k in negatives)
+                and not any(yes(k) for k in ('immune','cardiac','infection','anticoag','immobile'))):
+            n = max(n, 1)
+            notes.append('통증 감별 안내: ' + message + ' — 오늘 중 대면 진료 권고')
+        else:
+            add(1, message)
+    if back and fever and active and score >= 7:
+        add(2,'고열과 심한 등·허리 통증: 감염성 척추·흉부 질환 등 감별 필요')
+    if back and yes('bladder'): add(2,'등·허리 통증과 새 배뇨·배변 장애: 척추 신경 압박 감별 필요')
+    if active and pain.get('onset') == '방금' and pain.get('duration') in ('1시간 이상','30분~1시간'):
+        notes.append('문진 재확인: 발생 시점과 한 번의 지속시간이 상충할 수 있음 — 응급 평가 지연 금지')
+    return n, notes
+
 def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vital_severity=0):
     """Provisional conservative triage policy; not a validated duration cutoff.
     Duration describes one episode, not elapsed time since onset.
@@ -560,6 +646,25 @@ def pediatric_observation_status(state, wkey, key):
     return '있음' if state.get(wkey(key)) is True else '미확인'
 
 
+def pediatric_report_summary(state, wkey):
+    """Read current profile inputs, not cached UI text or unvalidated scores."""
+    from renal_guard import confirmed_age
+    age = confirmed_age(state, wkey)
+    if not (age < 18 if age is not None else state.get(wkey('is_peds')) is True):
+        return ''
+    get = lambda k: state.get(wkey(k))
+    parts = []
+    for key, label in (('p_nasal','콧물'),('p_cough','기침'),('p_stool','설사'),('p_fever','발열'),('p_eye','눈꼽/결막'),('p_constipation','변비'),('p_sputum','가래'),('p_wheeze','쌕쌕거림'),('p_duration','지속일수'),('p_max_temp','최고 체온(℃)'),('p_triage_oncology','항암/면역저하')):
+        value = get(key)
+        if value not in (None, '', '없음', '선택 안 함', '모름/미확인'):
+            parts.append(f'{label}:{value}')
+    for key,label in (('p_oliguria','소변량 급감'),('p_pvomit','지속 구토'),('p_petechiae','점상출혈'),('p_abd_pain','복통'),('p_ear_pain','귀 통증'),('p_rash','발진'),('p_hives','두드러기/알레르기'),('p_migraine','편두통 의심 증상'),('p_hfmd','수족구 의심 증상'),('p_red_seizure','경련/의식저하'),('p_red_blood','혈변/검은변'),('p_red_night','야간 악화'),('p_red_dehyd','탈수 의심')):
+        if get(key) is True: parts.append(label)
+    for key,label,_ in PED_OBSERVATIONS:
+        parts.append(f'{label}:{pediatric_observation_status(state,wkey,key)}')
+    return '; '.join(parts) + ' — 일반 증상 미선택은 부재 확정 아님'
+
+
 def pediatric_observation_screen(state, wkey, labs, temp):
     from renal_guard import confirmed_age
     from emergency_engine import assess_pediatric, number
@@ -621,6 +726,15 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     notes.extend(ped_notes)
     notes.extend(result.get('notes', []))
     history = {k: state.get(wkey('pain_history_'+k)) for k in ('onset','duration','start','location','pattern','trend')}
+    history.update({k: state.get(wkey('pain_history_'+k)) for k in ('worse','relief','radiation')})
+    age = confirmed_age(state, wkey)
+    anc = number((labs or {}).get('ANC'))
+    adult_review = (v.get('adult_mode') is True and (age is None or age >= 18)
+                    and oncology is not True and (anc is None or anc >= 500)
+                    and result.get('severity', 0) == 0 and not ped_floor and not flags and not fever_notes)
+    hx_floor, hx_notes = history_screen(state, wkey, symptoms, history, temp, adult_review=adult_review)
+    n = max(n, hx_floor)
+    notes.extend(hx_notes)
     pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
     n = max(n, pain_floor)
     notes.extend(pain_notes)
@@ -704,7 +818,12 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
         add("시야 이상/복시/암점", 2, "w_visual_change")
 
     risk = sum(item["score"] for item in contrib)
-    level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
+    # Custom sensitivity alone must not create a persistent emergency lock.
+    # All independent floors below still apply, even with zero weights.
+    weighted_only = risk >= 5 and sum(item["base"] for item in contrib) < 5
+    if weighted_only:
+        reasons.append("가중치 상승: 신속한 대면 평가 필요")
+    level = "🚨 응급" if risk >= 5 and not weighted_only else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # P0 integration: each independent evaluator fails closed.
     from clinical_integration import integrate
     input_errors = list(dict.fromkeys(input_errors + st.session_state.get(wkey("lab_input_errors"), [])))
@@ -741,6 +860,48 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
     return level, reasons, contrib
 
 
+# RC10: narrow, fail-closed eligibility for clinician-reviewed isolated hypoxemia.
+def _isolated_hypoxemia_episode(reasons, clean, vitals, age):
+    from emergency_engine import number
+    if clean or not vitals.get("adult_mode") or (age is not None and age < 18):
+        return False
+    o = number(vitals.get("spo2"))
+    if o is None or not 0 <= o < 90 or vitals.get("oxygen") != "실내공기":
+        return False
+    exact = {
+        "SpO₂ <90%: 중증 저산소혈증 위험",
+        "통증 보고: 위치·발생 시간·동반 증상 확인",
+        "혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)",
+        "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요",
+        "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+        "생명 위협 가능: 즉시 119 또는 의료기관 내 응급/소생 평가. ICU/PICU 협진 고려.",
+        "통증 안전 경보: 현재 통증과 고위험 활력징후 동반: 즉시 응급 평가",
+        "통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음",
+        "통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음",
+        "체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지",
+    }
+    prefixes = ("핵심 검사 미평가/미확인:", "미평가/미확인:", "통증 상세 문진 미확인:")
+    return ("SpO₂ <90%: 중증 저산소혈증 위험" in reasons
+            and all(r in exact or r.startswith(prefixes) for r in reasons))
+
+
+def _lock_input_digest(state, wkey):
+    """Bind eligibility to the patient and clinical widget inputs, not UI/auth state."""
+    import hashlib, json
+    prefix = wkey("")
+    global_keys = {"key", "onco_group", "onco_disease", "chemo_keys"}
+    clinical_prefixes = ("hx_", "vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
+    lab_names = {"K","Na","Ca","iCa","Mg","P","Cl","HCO3","ANC","Hb","PLT","Glu","WBC","CRP","Cr","BUN","AST","ALT","T.B","T.P","Alb","UA","LDH"}
+    values = {}
+    for k in state.keys():
+        if not isinstance(k, str): continue
+        local = k[len(prefix):] if k.startswith(prefix) else None
+        if k in global_keys or (local is not None and (local in lab_names or local.startswith(clinical_prefixes))):
+            values[k] = state.get(k)
+    values["profile_weights"] = (state.get("weights") or {}).get(state.get("key", "guest#PIN"), {})
+    return hashlib.sha256(json.dumps([prefix, values], sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
 # P0 persistent safety lock: profile-scoped session state, never a diagnosis.
 def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms):
     from datetime import datetime, timezone
@@ -753,29 +914,46 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     current = severity_of(level)
     clean, errors = sanitize_labs(labs)
     prior = int(record.get("severity", 0))
+    raw_v = vital_inputs(SimpleNamespace(session_state=state), wkey)
+    age = confirmed_age(state,wkey)
     if current >= 2:
         # Store bounded snapshots separately from current labs; never feed history into assessment.
         from safety_precision import capture_episode
-        capture_episode(record, current, clean, reasons)
+        isolated = _isolated_hypoxemia_episode(reasons, clean, raw_v, age) and not errors
+        record["isolated_hypoxemia"] = bool(isolated and (not prior or record.get("isolated_hypoxemia") is True))
+        capture_episode(record, current, clean, reasons, vitals=dict(raw_v, hr=hr, temp=temp))
         record["severity"] = max(prior, current)
         record["required_labs"] = sorted(set(record.get("required_labs", [])) | {k for k,v in clean.items() if v is not None})
-        if current >= prior:
-            record["reasons"] = list(dict.fromkeys(record.get("reasons", []) + list(reasons)))[:100]
+        # Latest causes first; include lower/equal severity episodes too.
+        record["reasons"] = list(dict.fromkeys(list(reasons) + record.get("reasons", [])))[:100]
         if not prior:
             record["started"] = datetime.now(timezone.utc).isoformat()
     if record.get("severity", 0) < 2:
         return level, reasons
-    v = vital_screen(vital_inputs(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey), hr, temp, symptoms)
-    score = number((symptoms or {}).get("pain_score"))
+    v = vital_screen(raw_v, age, hr, temp, symptoms)
+    raw_score = (symptoms or {}).get("pain_score")
+    score = number(raw_score)
     record["current"] = current
     from anthropometric_guard import screen as body_screen
     from renal_guard import profile
     _, body_errors = body_screen(profile(SimpleNamespace(session_state=state), wkey), confirmed_age(state,wkey))
-    record["ready"] = bool(current < 2 and v["severity"] == 0 and not v["missing"]
-        and score is not None and 0 <= score <= 10 and score == int(score)
+    optional = {"crt", "확인된 연령"} if (record.get("isolated_hypoxemia") is True
+        and raw_v.get("adult_mode") and (age is None or age >= 18)
+        and raw_v.get("oxygen") == "실내공기" and raw_v.get("avpu") == "A"
+        and number(raw_v.get("spo2")) is not None and 94 <= number(raw_v.get("spo2")) <= 100) else set()
+    record["release_missing_vitals"] = sorted(set(v["missing"]) - optional)
+    record["release_optional_missing"] = sorted(set(v["missing"]) & optional)
+    # Only genuinely absent pain scores qualify; invalid values never qualify.
+    pain_optional = bool(optional and raw_score is None and current == 0)
+    if pain_optional:
+        record["release_optional_missing"].append("통증 정도")
+    pain_valid = not isinstance(raw_score, bool) and score is not None and 0 <= score <= 10 and score == int(score)
+    record["ready"] = bool(current < 2 and v["severity"] == 0 and not record["release_missing_vitals"]
+        and (pain_valid or pain_optional)
         and not errors and not body_errors and not state.get(wkey("lab_input_errors"))
         and all(clean.get(k) is not None for k in record.get("required_labs", [])))
     record["missing_recheck_labs"] = sorted(k for k in record.get("required_labs", []) if clean.get(k) is None)
+    record["input_digest"] = _lock_input_digest(state, wkey)
     state[key] = record
     locked = record["severity"]
     lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
@@ -790,14 +968,16 @@ def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
     from datetime import datetime, timezone
     key = wkey("persistent_safety_lock_v1")
     record = state.get(key) or {}
-    if not (confirmed and isinstance(reason, str) and reason.strip() and record.get("severity", 0) >= 2
-            and record.get("ready") is True and record.get("current", 3) < 2):
+    if not (confirmed is True and isinstance(reason, str) and reason.strip() and record.get("severity", 0) >= 2
+            and record.get("ready") is True and record.get("current", 3) < 2
+            and record.get("input_digest") == _lock_input_digest(state, wkey)):
         return False
     audit_key = wkey("persistent_safety_lock_audit_v1")
     audit = list(state.get(audit_key, []))
     audit.append({"released": datetime.now(timezone.utc).isoformat(), "started": record.get("started"),
                   "severity": record["severity"], "reason": reason.strip()[:500],
-                  "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", [])})
+                  "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", []),
+                  "release_optional_missing": record.get("release_optional_missing", []), "reasons": record.get("reasons", [])})
     state[audit_key] = audit[-100:]
     state.pop(key, None)
     return True
