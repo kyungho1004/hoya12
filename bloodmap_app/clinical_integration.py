@@ -513,7 +513,7 @@ HISTORY_FIELDS = (
     ('bladder','새로 발생한 배뇨·배변 조절 장애',('없음','있음')),
 )
 
-def history_screen(state, wkey, symptoms, pain, temp):
+def history_screen(state, wkey, symptoms, pain, temp, *, adult_review=False):
     from emergency_engine import number
     h = {k: state.get(wkey('hx_'+k)) for k,_,_ in HISTORY_FIELDS}
     yes = lambda k: h.get(k) == '있음'
@@ -554,7 +554,18 @@ def history_screen(state, wkey, symptoms, pain, temp):
     if abd and radiation == '예 — 등':
         add(2 if sudden and score >= 7 else 1,'복통과 등 방사통: 복부·혈관 질환 감별, 신속한 대면 진찰 필요')
     if pleuritic and (chest or back or abd):
-        add(1,'호흡·기침 연관 통증: 흉벽·흉막·복부 원인 감별 필요')
+        message = '호흡·기침 연관 통증: 흉벽·흉막·복부 원인 감별 필요'
+        # RC16 provisional display rule. Preserve the floor and same-day review.
+        negatives = ('trauma','surgery','syncope','sweat','breath','bleed','neuro','bladder')
+        if (adult_review and back and not chest and not abd and score in (1, 2, 3)
+                and pain.get('start') == '서서히' and not fever and not n
+                and not symptoms.get('dyspnea')
+                and all(h.get(k) == '없음' for k in negatives)
+                and not any(yes(k) for k in ('immune','cardiac','infection','anticoag','immobile'))):
+            n = max(n, 1)
+            notes.append('통증 감별 안내: ' + message + ' — 오늘 중 대면 진료 권고')
+        else:
+            add(1, message)
     if back and fever and active and score >= 7:
         add(2,'고열과 심한 등·허리 통증: 감염성 척추·흉부 질환 등 감별 필요')
     if back and yes('bladder'): add(2,'등·허리 통증과 새 배뇨·배변 장애: 척추 신경 압박 감별 필요')
@@ -716,7 +727,12 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     notes.extend(result.get('notes', []))
     history = {k: state.get(wkey('pain_history_'+k)) for k in ('onset','duration','start','location','pattern','trend')}
     history.update({k: state.get(wkey('pain_history_'+k)) for k in ('worse','relief','radiation')})
-    hx_floor, hx_notes = history_screen(state, wkey, symptoms, history, temp)
+    age = confirmed_age(state, wkey)
+    anc = number((labs or {}).get('ANC'))
+    adult_review = (v.get('adult_mode') is True and (age is None or age >= 18)
+                    and oncology is not True and (anc is None or anc >= 500)
+                    and result.get('severity', 0) == 0 and not ped_floor and not flags and not fever_notes)
+    hx_floor, hx_notes = history_screen(state, wkey, symptoms, history, temp, adult_review=adult_review)
     n = max(n, hx_floor)
     notes.extend(hx_notes)
     pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
