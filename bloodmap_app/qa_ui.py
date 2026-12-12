@@ -122,6 +122,24 @@ class UIRegression(unittest.TestCase):
         self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*1등급')
         self.assertTrue(any('Safety Lock' in str(e.value) for e in self.at.error))
 
+    def test_mild_back_review(self):
+        self.select('sym_pain_score', 3)
+        for key,value in dict(location='등·허리', start='서서히', worse='호흡·기침', onset='2~7일 전',
+                              duration='계속 지속', pattern='계속 아픔', trend='악화', radiation='예 — 등').items():
+            self.select('pain_history_'+key, value)
+        for key in 'trauma surgery syncope sweat breath bleed neuro bladder'.split():
+            self.select('hx_'+key,'없음')
+        self.run_app()
+        report = self.report()
+        for label in ('판정: ', '현재 독립 평가: ', '응급도:'):
+            self.assertIn(label+'4등급',report)
+        self.assertIn('오늘 중', report)
+        self.assertIn('미평가', report)
+        self.assertIn('호흡·기침 연관 통증', report)
+        self.select('hx_breath', '있음')
+        self.run_app()
+        self.assertIn('판정: 1등급',self.report())
+
     def test_rc16_level3_history_review(self):
         self.adult()
         self.select('sym_pain_score', 4)

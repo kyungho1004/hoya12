@@ -2,7 +2,7 @@
   "release": "RC16",
   "sha256": {
     "app.py": "d28543f61a628af9de6a79093265d334138bb43062472a2a88f36b4f36ea9aa4",
-    "clinical_integration.py": "7b1ec9c78ad8429925c964a78f56ec5663ebbe9a068404a1f417909752139b43",
+    "clinical_integration.py": "04c78bf4f80f98bd606e6473d3d39f1ec36bcd100a81234d7a599e45b19af626",
     "special_tests.py": "43ffd5fcf8fa6d1e0ef23f41fdfac5f7653145f39be977a9af8e3d97c1c8260b",
     "emergency_engine.py": "45d09614af55dda7b89e655b4778ea26b3601effafe0a6d2ffe8b7ef94ea2670",
     "bloodmap_vital_p0.py": "34dce236de3af5b181c928c2b5f9232c58e62ef964b3ee41cce4be37adb7a543",
