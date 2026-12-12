@@ -66,12 +66,14 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
     import re
     for reason in reasons:
         match = re.match(r'Safety Lock: LEVEL ([2345])\b', reason)
+        if str(reason).startswith(('Safety Lock: 1등급', 'Safety Lock: 2등급')):
+            n = max(n, 3 if reason.startswith('Safety Lock: 1등급') else 2)
         if match:
             n = max(n, 3 if match.group(1) in ('3', '5') else 2)
     out = []
     if n >= 2 or (show_low and n == 1):
         out.append('최종 행동 지침: ' + location_action(n, location, oncology=oncology))
-    if n == 1 and show_low and any(r.startswith('병력·증상 통합:') for r in reasons):
+    if n == 1 and show_low and any(r.startswith(('병력·증상 통합:', '가중치 상승:')) for r in reasons):
         out[0] = '최종 행동 지침: 신속히 대면 진찰을 받으세요. 증상이 악화되거나 실신·심한 호흡곤란이 생기면 즉시 응급 평가를 받으세요.' if location != LOCATION_OPTIONS[2] else '최종 행동 지침: 담당 의료진에게 신속히 알리고 대면 평가를 받으세요.'
     for r in reasons:
         if r.startswith('최종 행동 지침:'):
@@ -94,7 +96,7 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
             r = r.replace('치료팀에 신속히 문의', '최종 응급 행동 지침에 따라 의료진 문의')
             r = r.replace('치료팀에 신속히 연락하여 재검', '최종 응급 행동 지침에 따라 의료진 연락 및 재검')
         if r.startswith('Safety Lock: LEVEL '):
-            r = re.sub(r'^Safety Lock: LEVEL ([23])\b', lambda m: 'Safety Lock: LEVEL ' + {'2':'4','3':'5'}[m.group(1)], r)
+            r = re.sub(r'^Safety Lock: LEVEL ([2345])\b', lambda m: 'Safety Lock: ' + ('1등급' if m.group(1) in ('3','5') else '2등급'), r)
         if r not in out: out.append(r)
     return sorted(out, key=reason_priority) if n >= 2 else out
 
@@ -154,10 +156,12 @@ def display_triage(level, reasons=()):
     import re
     for reason in reasons:
         match = re.match(r'Safety Lock: LEVEL ([2345])\b', str(reason))
+        if str(reason).startswith(('Safety Lock: 1등급', 'Safety Lock: 2등급')):
+            n = max(n, 3 if reason.startswith('Safety Lock: 1등급') else 2)
         if match:
             n = max(n, 3 if match.group(1) in ('3', '5') else 2)
-    urgent_review = any(str(r).startswith('병력·증상 통합:') for r in reasons)
-    if n == 0: return 'LEVEL 1 — 평가 제한 / 안전 보장 아님'
-    if n == 1: return 'LEVEL 3 — 신속 평가' if urgent_review else 'LEVEL 2 — 주의 및 재평가'
-    if n == 2: return 'LEVEL 4 — 응급 평가'
-    return 'LEVEL 5 — 즉각 응급 평가'
+    urgent_review = any(str(r).startswith(('병력·증상 통합:', '가중치 상승:')) for r in reasons)
+    if n == 0: return '5등급 — 평가 제한 / 안전 보장 아님'
+    if n == 1: return '3등급 — 신속 평가' if urgent_review else '4등급 — 주의 및 재평가'
+    if n == 2: return '2등급 — 응급 평가'
+    return '1등급 — 즉각 응급 평가'

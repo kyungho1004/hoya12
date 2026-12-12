@@ -802,7 +802,12 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
         add("시야 이상/복시/암점", 2, "w_visual_change")
 
     risk = sum(item["score"] for item in contrib)
-    level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
+    # Custom sensitivity alone must not create a persistent emergency lock.
+    # All independent floors below still apply, even with zero weights.
+    weighted_only = risk >= 5 and sum(item["base"] for item in contrib) < 5
+    if weighted_only:
+        reasons.append("가중치 상승: 신속한 대면 평가 필요")
+    level = "🚨 응급" if risk >= 5 and not weighted_only else ("🟧 주의" if risk >= 2 else "🟢 안심")
     # P0 integration: each independent evaluator fails closed.
     from clinical_integration import integrate
     input_errors = list(dict.fromkeys(input_errors + st.session_state.get(wkey("lab_input_errors"), [])))

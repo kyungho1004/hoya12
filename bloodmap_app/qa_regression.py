@@ -567,7 +567,7 @@ class Regression(unittest.TestCase):
         out = action_priority(LABELS[3], raw)
         self.assertEqual(raw, before)
         self.assertEqual(out[1], raw[2])
-        self.assertEqual(set(out[1:]), set(raw[:5] + [raw[5].replace("LEVEL 3", "LEVEL 5")] + raw[6:]))
+        self.assertEqual(set(out[1:]), set(raw[:5] + [raw[5].replace("LEVEL 3", "1등급")] + raw[6:]))
         self.assertEqual(out[-1], raw[-1])
         self.assertEqual(action_priority(LABELS[3], out), out)
         self.assertEqual(action_priority(LABELS[3], plain_reasons(out))[1], raw[2])
@@ -596,7 +596,7 @@ class Regression(unittest.TestCase):
                 self.assertEqual(out[0], '최종 행동 지침: ' + location_action(LABELS[3], loc))
                 self.assertEqual(out, action_priority(LABELS[n], out, loc, show_low=True))
                 self.assertIn(raw[1], out)
-                self.assertIn(raw[2].replace("LEVEL 3", "LEVEL 5"), out)
+                self.assertIn(raw[2].replace("LEVEL 3", "1등급"), out)
                 self.assertEqual(sum(r.startswith('최종 행동 지침:') for r in out), 1)
         old = action_priority(LABELS[3], raw, outside)
         self.assertIn('의료진을 호출', action_priority(LABELS[3], old, inside)[0])
@@ -752,7 +752,7 @@ class Regression(unittest.TestCase):
 
     def test_rc9_shared_final_display(self):
         tree = ast.parse((ROOT / "app.py").read_text())
-        blocks = [n for n in ast.walk(tree) if isinstance(n, ast.For) and "최종 응급도 (보고서·QR 동일)" in ast.unparse(n)]
+        blocks = [n for n in ast.walk(tree) if isinstance(n, ast.For) and "최종 응급도 · 1등급이 가장 위급" in ast.unparse(n)]
         self.assertEqual(len(blocks), 1)
         src = ast.unparse(blocks[0])
         self.assertIn("display_triage(level, reasons)", src)
@@ -765,15 +765,25 @@ class Regression(unittest.TestCase):
 
     def test_rc16_lock_action_floor(self):
         from safety_precision import action_priority, display_triage, LOCATION_OPTIONS
-        self.assertEqual([display_triage(n).split()[1] for n in range(4)], ['1','2','4','5'])
-        self.assertTrue(display_triage(1, ['병력·증상 통합: test']).startswith('LEVEL 3'))
-        for old, new in [(2,4),(3,5)]:
+        self.assertEqual([display_triage(n)[0] for n in range(4)], ['5','4','2','1'])
+        self.assertTrue(display_triage(1, ['병력·증상 통합: test']).startswith('3등급'))
+        for old, new in [(2,2),(3,1)]:
             for loc in LOCATION_OPTIONS:
                 for n in range(4):
                     out = action_priority(n, [f'Safety Lock: LEVEL {old} 응급 경보 유지'], loc, show_low=True)
                     self.assertIn('즉시' if loc == LOCATION_OPTIONS[2] else ('즉시' if old == 3 or n == 3 else '지금 바로'), out[0])
-                    self.assertIn(f'Safety Lock: LEVEL {new} 응급 경보 유지', out)
+                    self.assertIn(f'Safety Lock: {new}등급 응급 경보 유지', out)
                     self.assertEqual(out, action_priority(n, out, loc, show_low=True))
+
+    def test_weight_only_review(self):
+        from clinical_integration import assess_patient
+        from safety_precision import display_triage
+        from types import SimpleNamespace
+        for symptoms, grade in [({},3), ({"chest_pain":True},2), ({"confusion":True},1)]:
+            level, notes, _ = assess_patient({"CRP":11},38.6,80,symptoms,
+                st=SimpleNamespace(session_state={"age_years":35}), wkey=str,
+                get_weights=lambda:{"w_temp_ge_38_5":2,"w_crp_ge10":1.5})
+            self.assertTrue(display_triage(level,notes).startswith(f"{grade}등급"))
 
     def test_rc10_cause_specific_lock(self):
         from clinical_integration import assess_patient, persistent_safety_lock, release_persistent_safety_lock, severity_of

@@ -262,12 +262,9 @@ def render_independent_triage(st, wkey, age, hr, temp):
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
     values = result["values"]
     st.caption("실제 평가 입력: 나이 " + (f"{age*365.25:.1f}일" if age is not None and age < 28/365.25 else f"{age*12:g}개월" if age is not None and age < 1 else f"{age:g}세" if age is not None else "미확인") + " / 체온 " + (f"{values['temp']:g}℃" if 'temp' in values else "미확인") + " / CRT " + (f"{values['crt']:g}초" if 'crt' in values else "미확인") + " / AVPU " + str(result.get("avpu") or "미확인") + " / 최근 발열 " + ("있음" if st.session_state.get(wkey("vital_fever_history")) is True else "미확인/선택 안 함"))
-    if result["severity"] >= 2:
-        st.error(level)
-    elif result["severity"] == 1:
-        st.warning(level)
-    else:
-        st.info(level + " — 안전 보장 아님")
+    from safety_precision import display_triage
+    show = st.error if result["severity"] >= 2 else st.warning if result["severity"] else st.info
+    show("활력징후·증상 단독 평가 · " + display_triage(level, reasons))
     from safety_precision import action_priority
     for reason in action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True):
         st.write("• " + reason)
