@@ -2,6 +2,8 @@
 import math
 import re
 
+TRIAGE_RUNTIME_REVISION = "RC8"
+
 def parse_lab_number(value):
     """Strict scalar: dot decimal, comma thousands; no implicit unit conversion."""
     if value is None or isinstance(value, bool):
@@ -25,10 +27,9 @@ VITAL_FIELDS = (("sbp","수축기 혈압(mmHg)"),("dbp","이완기 혈압(mmHg)"
                 ("spo2","SpO₂(%)"),("rr","호흡수(회/min)"),("crt","CRT(초)"))
 
 def vital_inputs(st, wkey):
-    values = {k: st.session_state.get(wkey("vital_"+k)) for k in
-            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")}
-    values["adult_mode"] = st.session_state.get(wkey("is_peds")) is False
-    return values
+    return {**{k: st.session_state.get(wkey("vital_"+k)) for k in
+            ("sbp","dbp","spo2","rr","crt","oxygen","avpu","term","bp95s","bp95d","fever_history")},
+            "adult_mode": st.session_state.get(wkey("is_peds")) is False}
 
 def render_vitals(st,wkey):
     fields = (
@@ -140,6 +141,12 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
         else: low=90; hrlo,hrhi,rrlo,rrhi=60,100,12,20
         if h is not None and not hrlo<=h<=hrhi: flag(1,"연령별 각성 HR 참고범위 이탈 (수면·발열 등 고려)"); tach=h>hrhi
         if r is not None and not rrlo<=r<=rrhi: flag(1,"연령별 RR 참고범위 이탈"); tachypnea=r>rrhi
+    if age is None and v.get("adult_mode") is True:
+        tach = h is not None and h > 100
+        tachypnea = r is not None and r > 20
+        if tach: flag(1,"빈맥 가능: 성인 모드 조건부 평가; 연령 확인")
+        if tachypnea: flag(1,"빈호흡 가능: 성인 모드 조건부 평가; 연령 확인")
+        if tach and tachypnea: flag(1,"복합 활력징후 이상: 성인 모드 조건부 재평가")
     if s is not None and low is not None and s<low: flag(3,"연령별 수축기 저혈압: 쇼크/관류 저하 즉시 평가")
     # Conservative screening when an age-specific threshold is unavailable.
     if s is not None and low is None:
@@ -186,8 +193,8 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
     if symptoms.get("chest_pain") is True: flag(2,"흉통: 즉시 의료진 연락 및 응급 평가")
     if symptoms.get("dyspnea") is True: flag(2,"호흡곤란: 즉시 의료진 연락 및 응급 평가")
     if symptoms.get("dyspnea") and o is not None and o<94: flag(3,"호흡곤란과 저산소혈증 동반")
-    if age is not None and age>=1:
-        if age<13:
+    if (age is not None and age>=1) or (age is None and v.get("adult_mode") is True):
+        if age is not None and age<13:
             # Lower of male/female Table 6 thresholds: conservative screen only.
             bs,bd=[(98,52),(100,55),(101,58),(102,60),(103,63),(105,66),(106,68),(107,69),(107,70),(108,72),(110,74),(113,75)][int(age)-1]
             ps,pd=number(v.get("bp95s")),number(v.get("bp95d"))
@@ -201,39 +208,15 @@ def vital_screen(v, age, hr, temp, symptoms, lactate=None, aki=None, dic=False, 
                 severe=(s is not None and s>=140) or (d is not None and d>=90)
                 if severe: flag(2,"소아 현저한 혈압 상승: 즉시 평가")
         else:
-            bs,bd=120,80
+            bs,bd=(140,90) if age is None or age>=18 else (120,80)
             severe=(s is not None and s>=180) or (d is not None and d>=120)
             if severe: flag(2,"현저한 혈압 상승: 즉시 평가")
-            elif age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
+            elif age is not None and age<18 and ((s is not None and s>=140) or (d is not None and d>=90)): flag(2,"청소년 2단계 혈압 범위: 신속 평가")
         high=(s is not None and s>=bs) or (d is not None and d>=bd)
-        if high and age < 18: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
-        elif age >= 18 and ((s is not None and s >= 140) or (d is not None and d >= 90)):
-            flag(1,"혈압 상승: 안정 상태 재측정 및 임상 재평가 (확진 아님)")
-        elif high and age >= 18:
-            notes.append("혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)")
+        if high: flag(1,"혈압 상승 선별: 적절한 커프 및 반복 측정 필요 (확진 아님)")
         if severe and (symptoms.get("confusion") or symptoms.get("thunderclap") or symptoms.get("chest_pain") or symptoms.get("dyspnea") or symptoms.get("visual_change") or aki in (2,3)):
             flag(3,"혈압 상승과 급성 장기손상 의심 소견: 고혈압성 응급 감별")
     elif age is not None: missing.append("영아 고혈압 전용 기준")
-    # RC3: conditional adult-mode screening, never impute a confirmed age.
-    # Reuse existing adult severe BP threshold; compound escalation needs review.
-    if age is None and v.get("adult_mode") is True:
-        severe_bp = (s is not None and s >= 180) or (d is not None and d >= 120)
-        high_hr = h is not None and h > 100
-        high_rr = r is not None and r > 20
-        if (s is not None and s >= 140) or (d is not None and d >= 90):
-            flag(1, "성인 모드 조건부 선별: 혈압 상승; 연령 확인 및 안정 상태 재측정")
-        elif (s is not None and s >= 120) or (d is not None and d >= 80):
-            notes.append("혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)")
-        if severe_bp:
-            flag(2, "성인 모드 조건부 선별: 현저한 혈압 상승(SBP ≥180 또는 DBP ≥120); 즉시 의료진 평가 및 재측정, 급성 장기손상 증상 확인; 고혈압성 응급 확정 아님")
-            if any(symptoms.get(k) for k in ("confusion", "thunderclap", "chest_pain", "dyspnea", "visual_change")) or aki in (2, 3):
-                flag(3, "현저한 혈압 상승과 급성 장기손상 의심 소견: 즉시 응급 평가")
-        if high_hr:
-            flag(1, "성인 모드 조건부 선별: 빈맥 가능(HR >100); 연령 및 안정 상태 확인")
-        if high_rr:
-            flag(1, "성인 모드 조건부 선별: 빈호흡 가능(RR >20); 연령 및 안정 상태 확인")
-        if sum((severe_bp, high_hr, high_rr, c is not None and c > 2)) >= 2:
-            flag(1, "복합 활력징후 이상: 성인 모드 조건부 선별; 반복 측정 및 관류·통증·감염·동반 증상 평가; 조합만으로 응급도 추가 상향하지 않음")
     lc=number(lactate)
     if lc is not None and lc>=4 and (fn or dic or aki in (2,3) or tach or (c is not None and c>=3)): flag(3,"고 Lactate와 동반 위험 소견: 중환자 평가 고려")
     if fn and dic and aki in (2,3): flag(3,"FN·DIC·AKI 동반: 다장기 기능장애 위험")
@@ -279,14 +262,11 @@ def render_independent_triage(st, wkey, age, hr, temp):
         st.caption("연령별 평가를 위해 왼쪽 프로필에서 나이를 입력하세요. 연령 미확인 상태에서도 산소포화도·의식 등은 평가합니다.")
     values = result["values"]
     st.caption("실제 평가 입력: 나이 " + (f"{age*365.25:.1f}일" if age is not None and age < 28/365.25 else f"{age*12:g}개월" if age is not None and age < 1 else f"{age:g}세" if age is not None else "미확인") + " / 체온 " + (f"{values['temp']:g}℃" if 'temp' in values else "미확인") + " / CRT " + (f"{values['crt']:g}초" if 'crt' in values else "미확인") + " / AVPU " + str(result.get("avpu") or "미확인") + " / 최근 발열 " + ("있음" if st.session_state.get(wkey("vital_fever_history")) is True else "미확인/선택 안 함"))
-    if result["severity"] >= 2:
-        st.error(level)
-    elif result["severity"] == 1:
-        st.warning(level)
-    else:
-        st.info(level + " — 안전 보장 아님")
-    from safety_precision import action_priority
-    for reason in action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True):
+    from safety_precision import display_triage
+    show = st.error if result["severity"] >= 2 else st.warning if result["severity"] else st.info
+    show("활력징후·증상 단독 평가 · " + display_triage(level, reasons))
+    from safety_precision import oncology_action_context, pain_action_context, action_priority
+    for reason in action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey)):
         st.write("• " + reason)
     if result["map"] is not None:
         st.caption(f"추정 평균동맥압(MAP): {result['map']:.1f} mmHg")

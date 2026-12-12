@@ -192,6 +192,43 @@ from pathlib import Path
 import importlib.util
 import streamlit as st
 
+# === [P0 PATCH] Single expander guard, installed before any UI ===
+def _install_bloodmap_expander_guard(_st):
+    import os
+    import hmac
+    # Use Streamlit's native bound method, never a previously wrapped function.
+    from streamlit.delta_generator_singletons import DeltaGeneratorSingleton
+    _native = DeltaGeneratorSingleton.instance().main_dg.expander
+    _markers = ("(β", "β)", "베타", "beta", "Beta")
+    _deny = frozenset(("ER 원페이지 PDF (소아)", "내보내기(소아 요약)"))
+
+    class _BlockedBetaContext:
+        def __enter__(self):
+            raise RuntimeError("_beta_blocked")
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def _bloodmap_expander_guard(label, *args, **kwargs):
+        text = str(label or "")
+        if text in _deny or any(marker in text for marker in _markers):
+            try:
+                password = os.environ.get("BETA_PASSWORD", "")
+                typed = _st.session_state.get("_beta_pwd_input") or ""
+                allowed = bool(_st.session_state.get("_beta_enabled", False)) and bool(password) and hmac.compare_digest(typed.encode("utf-8"), password.encode("utf-8"))
+            except Exception:
+                allowed = False
+            if not allowed:
+                return _BlockedBetaContext()
+        return _native(label, *args, **kwargs)
+
+    _st.expander = _bloodmap_expander_guard
+    _st._beta_gate_installed = True
+    _st._beta_gate_password_installed = True
+    _st._beta_gate_denylist_installed = True
+
+_install_bloodmap_expander_guard(st)
+# === [/P0 PATCH] ===
+
 st.markdown("""
 <style>
 /* smooth-scroll */
@@ -429,8 +466,8 @@ def wkey(name: str) -> str:
     return f"{who}:{name}"
 
 def _try_float(s):
-    from emergency_engine import parse_lab_number
-    return parse_lab_number(s)
+    from emergency_engine import number
+    return number(s)
 
 
 def _safe_float(v, default=0.0):
@@ -485,79 +522,260 @@ def anc_band(anc: float) -> str:
         return "🟡 경도 호중구감소(1000~1499)"
     return "🟢 정상(≥1500)"
 
-def emergency_level(labs: dict, temp_c, hr, symptoms: dict):
-    a = _try_float((labs or {}).get("ANC"))
-    p = _try_float((labs or {}).get("PLT"))
-    c = _try_float((labs or {}).get("CRP"))
-    h = _try_float((labs or {}).get("Hb"))
-    t = _try_float(temp_c)
-    heart = _try_float(hr)
+def normalize_platelet(raw, unit):
+    from emergency_engine import number
+    n = number(raw)
+    if n is None:
+        return None, "음수 또는 숫자 형식 오류"
+    if unit == "/µL":
+        n /= 1000
+    elif unit != "×10³/µL":
+        return None, "혈소판 단위 미확인"
+    if n > 2000:
+        return None, "혈소판 단위 또는 극단값 확인 필요: 즉시 원본 검사결과 및 의료진 확인"
+    return n, None
 
-    W = get_weights()
-    reasons = []
-    contrib = []
 
-    def add(name, base, wkey):
-        w = W.get(wkey, 1.0)
-        s = base * w
-        contrib.append({"factor": name, "base": base, "weight": w, "score": s})
-        reasons.append(name)
+# RC16: bind the presentation module to this deployment, not a stale sys.path entry.
+_precision, _precision_path = _load_local_module("safety_precision", ["safety_precision.py"])
+if _precision is None or not callable(getattr(_precision, "display_triage", None)):
+    st.error("RC16 안전 모듈 불일치: 평가를 중단합니다. 응급 증상이 있으면 즉시 의료진에게 연락하세요.")
+    st.stop()
+from safety_precision import display_triage
 
-    if a is not None and a < 500:
-        add("ANC<500", 3, "w_anc_lt500")
-    elif a is not None and a < 1000:
-        add("ANC 500~999", 2, "w_anc_500_999")
-    if t is not None and t >= 38.5:
-        add("고열 ≥38.5℃", 2, "w_temp_ge_38_5")
-    elif t is not None and t >= 38.0:
-        add("발열 38.0~38.4℃", 1, "w_temp_38_0_38_4")
-    if p is not None and p < 20000:
-        add("혈소판 <20k", 2, "w_plt_lt20k")
-    if h is not None and h < 7.0:
-        add("중증 빈혈(Hb<7)", 1, "w_hb_lt7")
-    if c is not None and c >= 10:
-        add("CRP ≥10", 1, "w_crp_ge10")
-    if heart and heart > 130:
-        add("빈맥(HR>130)", 1, "w_hr_gt130")
+def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
+    import clinical_integration as _ci
+    from clinical_integration import assess_patient, persistent_safety_lock, severity_of, LABELS
+    try:
+        level, reasons, contrib = assess_patient(labs, temp_c, hr, symptoms, st=st, wkey=wkey,
+                              get_weights=get_weights, _trace=_trace)
+    except Exception:
+        level, reasons, contrib = LABELS[2], ["임상 평가 엔진 오류: 정상 판정 불가; 의료진 확인 및 관리자 점검 필요"], []
+    # Verify the actual runtime modules before applying the persistent lock.
+    try:
+        import special_tests as _active_special
+        from pathlib import Path as _PolicyPath
+        from safety_precision import verify_release
+        import bloodmap_vital_p0 as _active_vital
+        _integrity = verify_release(_PolicyPath(__file__).resolve().parent)
+        if any(getattr(m, "TRIAGE_RUNTIME_REVISION", None) != "RC8" or _PolicyPath(m.__file__).resolve().parent != _PolicyPath(__file__).resolve().parent for m in (_ci, _active_vital)):
+            raise RuntimeError("RC8 runtime mismatch; restart deployment")
+        if not _integrity["ok"]:
+            raise RuntimeError("release integrity mismatch")
+        _expected = "P0-INTEGRATION-20261210-R2"
+        _base = _PolicyPath(__file__).resolve().parent
+        if (getattr(_ci, "CLINICAL_POLICY_VERSION", None) != _expected
+                or getattr(_active_special, "SPECIAL_POLICY_VERSION", None) != _expected
+                or _active_special is not _sp
+                or any(_PolicyPath(m.__file__).resolve().parent != _base for m in (_ci, _active_special))):
+            raise RuntimeError("policy mismatch")
+        _special_floor, _special_notes = _active_special.risk_screen(st.session_state, labs)
+        level = LABELS[max(severity_of(level), _special_floor)]
+        reasons = list(dict.fromkeys(reasons + _special_notes))
+        if _trace is not None:
+            _trace["special policy"] = _active_special.SPECIAL_POLICY_VERSION
+            _trace["special floor"] = _special_floor
+            _trace["pre-lock level"] = severity_of(level)
+    except Exception:
+        level = LABELS[max(2, severity_of(level))]
+        reasons.append("임상 모듈 버전/연동 확인 실패: 정상 판정 불가; 의료진 확인 및 관리자 배포 점검 필요")
 
-    if symptoms.get("hematuria"):
-        add("혈뇨", 1, "w_hematuria")
-    if symptoms.get("melena"):
-        add("흑색변", 2, "w_melena")
-    if symptoms.get("hematochezia"):
-        add("혈변", 2, "w_hematochezia")
-    if symptoms.get("chest_pain"):
-        add("흉통", 2, "w_chest_pain")
-    if symptoms.get("dyspnea"):
-        add("호흡곤란", 2, "w_dyspnea")
-    if symptoms.get("confusion"):
-        add("의식저하/혼돈", 3, "w_confusion")
-    if symptoms.get("oliguria"):
-        add("소변량 급감", 2, "w_oliguria")
-    if symptoms.get("persistent_vomit"):
-        add("지속 구토", 2, "w_persistent_vomit")
-    if symptoms.get("petechiae"):
-        add("점상출혈", 2, "w_petechiae")
-    if symptoms.get("thunderclap"):
-        add("번개치는 듯한 두통(Thunderclap)", 3, "w_thunderclap")
-    if symptoms.get("visual_change"):
-        add("시야 이상/복시/암점", 2, "w_visual_change")
+    independent_level = severity_of(level)
+    try:
+        level, reasons = persistent_safety_lock(st.session_state, wkey, level, reasons, labs, temp_c, hr, symptoms)
+    except Exception:
+        level = LABELS[max(3, severity_of(level))]
+        reasons.append("Safety Lock 처리 오류: 이전 경보 해제 불가; 즉시 의료진 확인")
+        _failed_lock = dict(st.session_state.get(wkey("persistent_safety_lock_v1")) or {})
+        if _failed_lock:
+            _failed_lock["ready"] = False
+            st.session_state[wkey("persistent_safety_lock_v1")] = _failed_lock
+    # RC2 import diagnostic: log module metadata only, never patient/session data.
+    try:
+        from safety_precision import pain_action_context, action_priority, independent_reason, oncology_action_context
+    except ImportError:
+        import sys as _diag_sys
+        import logging as _diag_logging
+        import hashlib as _diag_hash
+        from pathlib import Path as _DiagPath
+        _diag_module = _diag_sys.modules.get("safety_precision")
+        _diag_file = getattr(_diag_module, "__file__", None)
+        _diag_expected = _DiagPath(__file__).resolve().with_name("safety_precision.py")
+        def _diag_digest(path):
+            try:
+                return _diag_hash.sha256(_DiagPath(path).read_bytes()).hexdigest()
+            except (OSError, TypeError, ValueError):
+                return "unavailable"
+        _diag_logging.getLogger("bloodmap.import").exception(
+            "BLOODMAP_IMPORT_DIAG loaded=%r expected=%s loaded_sha=%s expected_sha=%s exports=%s initializing=%s",
+            _diag_file, _diag_expected, _diag_digest(_diag_file), _diag_digest(_diag_expected),
+            {name: callable(getattr(_diag_module, name, None)) for name in
+             ("action_priority", "independent_reason", "oncology_action_context")},
+            getattr(getattr(_diag_module, "__spec__", None), "_initializing", None))
+        raise
+    reasons = independent_reason(reasons, independent_level)
+    return level, action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey)), contrib
 
-    risk = sum(item["score"] for item in contrib)
-    level = "🚨 응급" if risk >= 5 else ("🟧 주의" if risk >= 2 else "🟢 안심")
-    # [Phase 1] Independent safety overlay; preserve original scores.
-    from emergency_engine import overlay
-    return overlay(level, reasons, contrib, labs, temp_c, symptoms)
+
+# PATCH: one Secrets-backed administrator session; clinical alarms remain public.
+def _bloodmap_admin_authenticated():
+    import hmac as _auth_hmac
+    try:
+        secret = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        secret = ""
+    if not isinstance(secret, str) or not secret.strip():
+        st.session_state.pop("_bloodmap_admin_authenticated", None)
+        return False
+    # Do not retain the password in session state after successful verification.
+    import hashlib as _auth_hashlib
+    fingerprint = _auth_hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    return st.session_state.get("_bloodmap_admin_authenticated") is True and st.session_state.get("_bloodmap_admin_secret_fingerprint") == fingerprint
+
+
+def _bloodmap_admin_login():
+    import hmac as _auth_hmac
+    try:
+        secret = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        secret = ""
+    if not isinstance(secret, str) or not secret.strip():
+        st.warning("관리자 인증 설정이 없습니다. 서버 Secrets의 ADMIN_PASS를 확인하세요.")
+        return False
+    if _bloodmap_admin_authenticated():
+        if st.button("관리자 로그아웃", key="_bloodmap_admin_logout"):
+            st.session_state.pop("_bloodmap_admin_authenticated", None)
+            st.session_state.pop("_bloodmap_admin_secret_fingerprint", None)
+            st.rerun()
+        return True
+    with st.form("_bloodmap_admin_login_form", clear_on_submit=True):
+        typed = st.text_input("관리자 비밀번호", type="password")
+        submitted = st.form_submit_button("관리자 로그인")
+    if submitted:
+        if typed and _auth_hmac.compare_digest(typed.encode("utf-8"), secret.encode("utf-8")):
+            import hashlib as _auth_hashlib
+            st.session_state["_bloodmap_admin_authenticated"] = True
+            st.session_state["_bloodmap_admin_secret_fingerprint"] = _auth_hashlib.sha256(secret.encode("utf-8")).hexdigest()
+            st.rerun()
+        else:
+            st.error("관리자 인증에 실패했습니다.")
+    return False
+
+
+def render_safety_lock_release(route, recheck=None):
+    from clinical_integration import release_persistent_safety_lock
+    record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
+    if record.get("severity", 0) < 2:
+        return
+    st.error(f"🔒 Safety Lock — {display_triage(record['severity'])} 유지 (현재 브라우저 세션)")
+    st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
+    with st.expander("Safety Lock 재평가 및 해제", expanded=True):
+        if route == "home":
+            st.info("최종 통합 평가가 완료되는 활력징후 또는 보고서 탭에서 재평가 및 해제하세요.")
+            return
+        if not _bloodmap_admin_authenticated():
+            st.warning("관리자 로그인이 필요합니다. 아래 관리자 인증 메뉴에서 로그인하세요.")
+            return
+        if record.get("episodes"):
+            st.caption("응급 평가 당시 입력 스냅샷 (입력 시각이며 채혈 시각 아님)")
+            st.write(record["episodes"][-1])
+            st.caption("이전 응급 원인 전체 기록")
+            st.write(record.get("reasons", []))
+            st.write(record["episodes"])
+        if record.get("missing_recheck_labs"):
+            st.warning("기존 잠금 재확인 검사: " + ", ".join(record["missing_recheck_labs"]))
+        if record.get("release_optional_missing"):
+            st.info("원인별 재평가: 선택 미확인 항목 " + ", ".join(record["release_optional_missing"]) + " — 의료진 확인 필수, 자동 해제 아님")
+        if record.get("release_missing_vitals"):
+            st.warning("재확인 활력징후: " + ", ".join(record["release_missing_vitals"]))
+        if not record.get("ready"):
+            st.warning("현재 응급 신호, 미확인 활력징후, 통증 점수 또는 기존 검사값을 재확인하세요. 해제 불가.")
+        with st.form(wkey("safety_lock_release_" + route), clear_on_submit=True):
+            confirmed = st.checkbox("의료진이 기존 응급 원인과 재측정 결과를 확인했으며 경보 해제를 안내했습니다.")
+            reason = st.text_input("재평가/입력 정정 및 해제 근거", max_chars=500, help="전체 보고서에 포함됩니다. 이름·등록번호 등 개인정보를 입력하지 마세요.")
+            release_password = st.text_input("잠금 해제 재인증 (관리자 비밀번호)", type="password")
+            submitted = st.form_submit_button("재평가 후 잠금 해제", disabled=not record.get("ready", False))
+        if submitted:
+            import hmac as _release_hmac
+            try:
+                _release_secret = st.secrets.get("ADMIN_PASS", "")
+            except Exception:
+                _release_secret = ""
+            if not (_bloodmap_admin_authenticated() and isinstance(_release_secret, str) and _release_secret and release_password and _release_hmac.compare_digest(release_password.encode("utf-8"), _release_secret.encode("utf-8"))):
+                st.error("관리자 재인증에 실패했습니다.")
+                return
+            # Re-run the full integrated assessment (including special tests and integrity).
+            # The callback is local to this rerun; never reuse cached patient arguments across reruns.
+            try:
+                if not callable(recheck):
+                    raise RuntimeError("missing current assessment")
+                from clinical_integration import _lock_input_digest
+                if record.get("input_digest") != _lock_input_digest(st.session_state, wkey):
+                    raise RuntimeError("inputs changed")
+                _, fresh_reasons, _ = recheck()
+                if any("Safety Lock 처리 오류" in r for r in fresh_reasons):
+                    raise RuntimeError("lock evaluation failed")
+            except Exception:
+                st.error("최신 입력 재평가 실패 또는 변경 감지: 잠금 유지. 다시 평가하세요.")
+                return
+            if release_persistent_safety_lock(st.session_state, wkey, confirmed=confirmed, reason=reason):
+                st.rerun()
+            else:
+                st.warning("의료진 확인 및 해제 근거 또는 최신 재평가 조건을 확인하세요.")
 
 # ---------- Preload ----------
 ensure_onco_drug_db(DRUG_DB)
 ONCO = build_onco_map() or {}
 
+from renal_guard import parse_age as _age_value, confirmed_age
+
+def _age_label(state, key):
+    age = confirmed_age(state, key)
+    if age is None: return "미확인"
+    raw = state.get(key("age_entry_saved"), age)
+    unit = state.get(key("age_unit_saved"), "세")
+    return ("생후 " if unit != "세" else "") + f"{float(raw):g}{unit}"
+
+
 # ---------- Sidebar ----------
+if _bloodmap_admin_authenticated():
+    with st.sidebar.expander("Clinical Chaos Lab — 가상 검증 전용"):
+        from chaos_clinical import run_suite
+        chaos_seed = st.number_input("재현 시드", min_value=0, max_value=2147483647, value=42, step=1, key="__chaos_seed")
+        chaos_count = st.selectbox("반복 횟수", [20, 100, 500], key="__chaos_count")
+        if st.button("자동 검증 실행", key="__chaos_run"):
+            result = run_suite(int(chaos_seed), int(chaos_count))
+            st.write({k:v for k,v in result.items() if k != "failures"})
+            if result["failures"]: st.json(result["failures"])
+            else: st.success("선언된 테스트 계약 통과 — 임상 검증 완료를 의미하지 않음")
+
+# Recovery patch: isolate optional administrator laboratory from patient UI.
+_synthetic_profile = None
+with st.sidebar:
+    _lab_enabled = st.checkbox("관리자 가상환자 실험실 사용", value=False, key="__synthetic_enabled_recovery_v1")
+try:
+    from test_patient import render as _render_synthetic_lab, clear as _clear_synthetic_lab
+    if _lab_enabled:
+        _synthetic_profile = _render_synthetic_lab(st, ONCO, DRUG_DB, display_label)
+    else:
+        _clear_synthetic_lab(st)
+except Exception as _lab_error:
+    # Never silently continue with a partially loaded synthetic profile.
+    if st.session_state.get("__synthetic_profile") or str(st.session_state.get("key", "")).startswith("__synthetic_"):
+        try:
+            from test_patient import clear as _clear_synthetic_lab
+            _clear_synthetic_lab(st)
+        except Exception:
+            pass
+        if st.session_state.get("__synthetic_profile") or str(st.session_state.get("key", "")).startswith("__synthetic_"):
+            st.error("가상환자 세션 복구 실패 — 새 브라우저 세션에서 다시 시작하세요.")
+            st.stop()
+    st.sidebar.error("가상환자 실험실 오류 (환자 화면과 분리): " + type(_lab_error).__name__)
+    _synthetic_profile = None
 with st.sidebar:
     st.header("프로필")
-    raw_key = st.text_input("별명#PIN (또는 별명만)", value=st.session_state.get("key", "guest#PIN"), key="user_key_raw")
-    pin_field = st.text_input("PIN 숫자 (별명만 입력한 경우)", value=st.session_state.get("_pin_raw",""), key="_pin_raw", type="password", help="숫자 4~8자리")
+    raw_key = st.text_input("별명#PIN (또는 별명만)", value=st.session_state.get("key", "guest#PIN"), key="user_key_raw", disabled=bool(_synthetic_profile))
+    pin_field = st.text_input("PIN 숫자 (별명만 입력한 경우)", value=st.session_state.get("_pin_raw",""), key="_pin_raw", disabled=bool(_synthetic_profile), type="password", help="숫자 4~8자리")
     # PIN 추출
     if "#" in raw_key:
         nickname, pin = raw_key.split("#", 1)[0].strip(), raw_key.split("#", 1)[1].strip()
@@ -566,6 +784,13 @@ with st.sidebar:
     def _is_valid_pin(p):
         return p.isdigit() and 4 <= len(p) <= 8
     unique_key, was_modified, msg = ensure_unique_pin(f"{nickname}#{pin if pin else '0000'}", auto_suffix=True)
+    if _synthetic_profile: unique_key = _synthetic_profile
+    if st.session_state.get("key") != unique_key:
+        st.session_state.pop("_pin_last_auth_ts", None)
+        st.session_state.pop("_pin_ok", None)
+        # Legacy unscoped clinical aliases must not follow a new profile.
+        for _alias in ("chemo_keys", "peds_notes", "peds_actions", "peds_explain", "onco_group", "onco_disease", "dx_disp", "recs_by_dx", "special_interpretations", "onco_disease_sel", "onco_disease_sel_candidate", "group", "dx_group", "암종", "G", "disease", "dx_disease", "진단", "D", "labs", "_labs_df", "LABS", "input_labs"):
+            st.session_state.pop(_alias, None)
     st.session_state["key"] = unique_key
     pin_timeout_min = st.number_input("PIN 재인증 타임아웃(분)", min_value=5, max_value=240, value=int(st.session_state.get("_pin_to",30) or 30), key="_pin_to")
     last_auth = st.session_state.get("_pin_last_auth_ts")
@@ -579,29 +804,38 @@ with st.sidebar:
     else:
         need_auth = True
     if _is_valid_pin(pin):
-        if st.button("PIN 인증", key="btn_pin_auth") or (not need_auth and st.session_state.get("_pin_ok", False)):
+        if st.button("PIN 인증", key="btn_pin_auth"):
             st.session_state["_pin_last_auth_ts"] = now_kst()
             st.session_state["_pin_ok"] = True
             need_auth = False
     if need_auth:
-        st.warning("PIN 재인증 필요(기능 사용은 가능). 숫자 4~8자리 입력 후 [PIN 인증]을 눌러 주세요.")
+        st.warning("세션 PIN 확인 필요(기능 사용 가능). 환자 소유권 인증은 아닙니다.")
     else:
-        st.caption(f"PIN 인증됨 · 유효 시간 남음 ≈ {int(pin_timeout_min)}분")
-    st.subheader("활력징후")
-    temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="36.8")
-    hr = st.text_input("심박수(bpm)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="0")
-
+        st.caption("세션 PIN 형식 확인됨 · 환자 소유권 인증 아님")
     st.subheader("연령/모드")
-    age_years = st.number_input(
-        "나이(년)",
-        min_value=0.0,
-        max_value=120.0,
-        value=_safe_float(st.session_state.get(wkey("age_years"), 0.0), 0.0),
-        step=0.5,
-        key=wkey("age_years_num"),
-    )
-    st.session_state[wkey("age_years")] = age_years
-    auto_peds = age_years < 18.0
+    _old_age = st.session_state.get(wkey("age_years"))
+    _old_confirm = confirmed_age(st.session_state, wkey) is not None
+    _saved_unit = st.session_state.get(wkey("age_unit_saved"), "세")
+    _saved_raw = st.session_state.get(wkey("age_entry_saved"), str(_old_age) if _old_confirm and _old_age is not None else "")
+    _units = ["일", "개월", "세"]
+    if _saved_unit not in _units: _saved_unit = "세"
+    def _reset_age_unit():
+        st.session_state.pop(wkey("age_entry_v2_" + st.session_state[wkey("age_unit_v2")]), None)
+        st.session_state[wkey("p1_age_confirm")] = False
+    _unit = st.radio("나이 단위", _units, index=_units.index(_saved_unit), horizontal=True, key=wkey("age_unit_v2"), on_change=_reset_age_unit)
+    _raw = st.text_input("나이", value=_saved_raw if _unit == _saved_unit else "", key=wkey("age_entry_v2_" + _unit), placeholder="예: 14", help="신생아는 일, 영아는 개월, 그 외는 세로 입력하세요. 생후 0일도 입력 가능합니다.")
+    _parsed_age = _age_value(_raw, _unit)
+    st.session_state[wkey("p1_age_confirm")] = _parsed_age is not None
+    st.session_state[wkey("age_entry_saved")] = _raw
+    st.session_state[wkey("age_unit_saved")] = _unit
+    if _parsed_age is None and _raw.strip():
+        st.warning("나이를 확인해 주세요. 일·개월은 정수로 입력하세요.")
+    age_years = _parsed_age
+    st.session_state[wkey("age_years")] = _parsed_age
+    from renal_guard import render_profile, profile as renal_profile, evaluate as renal_evaluate, summary as renal_summary
+    st.caption("평가 적용 나이: " + _age_label(st.session_state, wkey))
+    render_profile(st,wkey, age_valid=_parsed_age is not None)
+    auto_peds = _parsed_age is not None and _parsed_age < 18.0
     manual_override = st.checkbox("소아/성인 수동 선택", value=False, key=wkey("mode_override"))
     if manual_override:
         is_peds = st.toggle("소아 모드", value=bool(st.session_state.get(wkey("is_peds"), auto_peds)), key=wkey("is_peds_tgl"))
@@ -826,18 +1060,175 @@ def build_peds_notes(
         if top3:
             lines.append("[상위 점수] " + " / ".join([f"{k}:{v}" for k, v in top3]))
     if not lines:
-        lines.append("(특이 소견 없음)")
-    return "\\n".join(lines)
+        lines.append("(선택된 증상 없음 — 미확인 포함)")
+    return "\n".join(lines)
 
 # ---------- Tabs ----------
-tab_labels = ["🏠 홈", "👶 소아 증상", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
+tab_labels = ["🏠 홈", "👶 소아 증상", "🩺 활력징후", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
 # [PATCH] Native tab state, where supported; never force navigation from hidden tabs.
 import inspect as _tab_inspect
 _tab_params = _tab_inspect.signature(st.tabs).parameters
 _tab_kwargs = {}
 if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
-t_home, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
+t_home, t_peds, t_vitals, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
+
+# [PATCH] Two patient-scoped controls, one canonical clinical pain value.
+def _sync_pain_score(source):
+    st.session_state[wkey("sym_pain_score")] = st.session_state.get(source)
+
+def _render_pain_score(key):
+    st.markdown("**통증 정도**")
+    st.selectbox("현재 통증 정도 (0~10점)", options=[None, *range(11)], index=0,
+                 format_func=lambda n: "미입력 / 잘 모르겠어요" if n is None else
+                 f"{n}점 — " + ("통증 없음" if n == 0 else "가벼운 통증" if n <= 3 else "중간 정도의 통증" if n <= 6 else "심한 통증"),
+                 key=key, on_change=_sync_pain_score, args=(key,))
+    st.caption("0점은 통증 없음, 10점은 상상할 수 있는 가장 심한 통증입니다. 통증 위치와 동반 증상도 선택하세요.")
+
+# [Pain UI v4 + P0] Structured history feeds the independent safety floor.
+_PAIN_HISTORY = (
+    ("onset", "언제부터 아팠나요?", ("방금", "오늘", "어제", "2~7일 전", "1~4주 전", "1개월 이상 전")),
+    ("duration", "한 번 아플 때 얼마나 지속되나요?", ("수초", "수분", "30분 미만", "30분~1시간", "1시간 이상", "계속 지속")),
+    ("start", "어떻게 시작됐나요?", ("갑자기", "서서히")),
+    ("location", "가장 아픈 위치", ("머리", "목", "가슴", "복부", "등·허리", "팔·다리", "전신", "기타")),
+    ("quality", "어떤 느낌인가요?", ("찌르는 듯함", "쥐어짜는 듯함", "욱신거림", "타는 듯함", "둔한 통증", "전기가 오는 듯함", "기타")),
+    ("pattern", "통증 지속 양상", ("계속 아픔", "간헐적으로 아픔")),
+    ("trend", "통증 변화", ("악화", "비슷함", "호전")),
+    ("worse", "통증이 심해지는 요인", ("움직임", "호흡·기침", "식사", "누르기", "특별한 요인 없음", "기타")),
+    ("relief", "통증이 줄어드는 요인", ("휴식", "자세 변경", "진통제", "특별한 요인 없음", "기타")),
+    ("radiation", "다른 부위로 통증이 퍼지나요?", ("아니요", "예 — 팔·어깨", "예 — 등", "예 — 턱·목", "예 — 다리", "예 — 기타")),
+)
+
+def _pain_history_summary():
+    parts = []
+    for name, label, options in _PAIN_HISTORY:
+        value = st.session_state.get(wkey("pain_history_" + name))
+        if value in options:
+            parts.append(label + ": " + value)
+    return "; ".join(parts) or "미입력"
+
+def _sync_mirrored_field(source, target):
+    st.session_state[target] = st.session_state.get(source)
+
+def _shared_select(name, label, options, route, unknown="모름 / 미입력"):
+    canonical = wkey(name)
+    key = canonical if route == "home" else wkey(name + "_vitals_mirror")
+    if route != "home":
+        st.session_state[key] = st.session_state.get(canonical)
+    return st.selectbox(label, [None, *options], format_func=lambda v: unknown if v is None else v,
+                        key=key, on_change=_sync_mirrored_field if route != "home" else None,
+                        args=(key, canonical) if route != "home" else None)
+
+def _render_pain_history(route="home"):
+    st.markdown("**통증 상세 문진**")
+    st.caption("아는 항목만 선택하세요. 응급 증상은 입력을 마칠 때까지 기다리지 마세요.")
+    for name, label, options in _PAIN_HISTORY:
+        _shared_select("pain_history_" + name, label, options, route)
+
+def _render_clinical_history(route="home"):
+    from clinical_integration import HISTORY_FIELDS
+    st.caption("아는 항목만 선택하세요. 모름은 없음이 아닙니다.")
+    fields = {k:(label, options) for k,label,options in HISTORY_FIELDS}
+    def field(k):
+        label, options = fields[k]
+        return _shared_select("hx_"+k, label, options, route)
+    st.caption("위험 증상 — 현재 해당하는지 확인하세요. 심한 호흡곤란, 멈추지 않는 출혈, 새 마비 또는 의식 저하가 있으면 병원 밖에서는 즉시 119, 병원 안에서는 의료진 호출이 우선입니다.")
+    for k in ("breath","bleed","neuro","syncope","sweat","bladder"):
+        field(k)
+    st.caption("기본 병력 — 최근 다친 적이나 수술 여부를 확인하세요.")
+    answers = {parent: field(parent) for parent in ("trauma", "surgery")}
+    # Preserve hidden widget values on rerun; explicit negative parent clears only its details.
+    for parent, children in (("trauma", ("trauma_time","mechanism","site","major_trauma")), ("surgery", ("surgery_time","surgery_site"))):
+        answer = answers[parent]
+        for child in children:
+            if answer == "있음":
+                field(child)
+            elif route == "home":
+                key = wkey("hx_"+child)
+                st.session_state[key] = None if answer == "없음" else st.session_state.get(key)
+    with st.expander("기타 병력 (약물·부동·기저질환 등)", expanded=False):
+        for k in ("anticoag","immobile","cardiac","immune","infection","allergy"):
+            field(k)
+
+def _clinical_history_summary():
+    from clinical_integration import HISTORY_FIELDS
+    return "; ".join(label+": "+str(st.session_state.get(wkey("hx_"+key))) for key,label,options in HISTORY_FIELDS if st.session_state.get(wkey("hx_"+key)) in options) or "미확인"
+
+def _render_shared_symptoms(route):
+    st.subheader("증상 확인")
+    st.caption("해당 증상을 선택하세요. 미선택은 없음으로 확인된 것이 아닙니다.")
+    st.caption("심한 호흡곤란·의식 저하·멈추지 않는 출혈은 입력보다 즉시 119 또는 의료진 호출이 우선입니다.")
+    _shared_checkbox('sym_confusion', "깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", route)
+    _shared_checkbox('sym_dyspnea', "숨쉬기가 힘들어요 (호흡곤란)", route)
+    _shared_checkbox('sym_chest', "가슴이 아파요 (흉통)", route)
+    _shared_checkbox('sym_thunderclap', "갑자기 번개처럼 극심한 두통이 생겼어요", route)
+    _shared_checkbox('sym_visual_change', "시야가 이상하거나 물체가 두 개로 보여요", route)
+    _shared_checkbox('sym_new_seizure', '새로 발생한 경련', route)
+    _shared_checkbox('sym_focal_weakness', '갑작스러운 한쪽 팔다리 힘 빠짐', route)
+    _shared_checkbox('sym_severe_abdominal_pain', '심하거나 빠르게 악화되는 복통', route)
+    with st.expander("추가 증상 (출혈·소화기·기타)", expanded=False):
+        _shared_checkbox('sym_hematuria', "소변에 피가 섞여 나와요 (혈뇨)", route)
+        _shared_checkbox('sym_melena', "변이 타르처럼 검고 끈적해요 (흑색변)", route)
+        _shared_checkbox('sym_hematochezia', "변에 피가 섞여 나와요 (혈변)", route)
+        _shared_checkbox('sym_petechiae', "피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", route)
+        _shared_checkbox('sym_oliguria', "평소보다 소변량이 갑자기 크게 줄었어요", route)
+        _shared_checkbox('sym_pvomit', "구토가 6시간 넘게 계속돼요", route)
+        _shared_checkbox('sym_abdominal_pain', '복통', route)
+        _shared_checkbox('sym_right_lower_abdominal_pain', '오른쪽 아랫배 통증', route)
+        _shared_checkbox('sym_abdominal_distension', '복부팽만', route)
+        _shared_checkbox('sym_diarrhea', '설사', route)
+        _shared_checkbox('sym_no_stool_gas', '배변과 방귀가 모두 멈춤', route)
+        _shared_checkbox('sym_bilious_vomit', '초록색 담즙성 구토', route)
+        _shared_checkbox('sym_chills', '오한', route)
+        _shared_checkbox('sym_swallowing_difficulty', '삼키기 어려움', route)
+
+def _shared_checkbox(name, label, route):
+    canonical = wkey(name)
+    key = canonical if route == "home" else wkey(name + "_vitals_mirror")
+    if route != "home":
+        st.session_state[key] = bool(st.session_state.get(canonical, False))
+    return st.checkbox(label, key=key, on_change=_sync_mirrored_field if route != "home" else None, args=(key, canonical) if route != "home" else None)
+
+# Synchronize before either widget is instantiated on this rerun.
+_pain_key = wkey("sym_pain_score")
+_pain_mirror_key = wkey("sym_pain_score_vitals")
+st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
+
+# Pain controls are rendered at the top of each tab, before other inputs.
+with t_home:
+    _home_final_slot = st.container()
+    _render_pain_score(_pain_key)
+    with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
+        _render_pain_history()
+    st.caption("환자 상태 평가")
+    from safety_precision import LOCATION_OPTIONS
+    st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
+    _render_clinical_history()
+    _render_shared_symptoms("home")
+
+with t_vitals:
+    _vital_final_slot = st.container()
+    st.subheader("활력징후")
+    st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
+    _render_pain_score(_pain_mirror_key)
+    with st.expander("통증 상세 문진", expanded=False):
+        _render_pain_history("vitals")
+    _render_clinical_history("vitals")
+    _render_shared_symptoms("vitals")
+    _vital_top = st.columns(2)
+    with _vital_top[0]:
+        temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
+    with _vital_top[1]:
+        hr = st.text_input("심박수 (회/분)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="예: 80", help="혈압계 또는 산소포화도 측정기의 맥박 숫자(PR)를 입력하거나, 안정 상태에서 1분간 맥박을 세세요.")
+
+    from antipyretic_guard import temperature_guidance
+    st.caption(temperature_guidance(temp))
+    from bloodmap_vital_p0 import render_vitals
+    render_vitals(st,wkey)
+    from bloodmap_vital_p0 import render_independent_triage
+    with st.expander("의료진용 활력징후 단독 평가 (최종 판정 아님)", expanded=False):
+        render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
+
 
 # [Phase 1 public] Patient context uses existing presets only; never lowers defaults.
 with t_home:
@@ -857,8 +1248,8 @@ with t_home:
         _expert_secret = st.secrets.get("EMERGENCY_EXPERT_PASS", "")
     except Exception:
         _expert_secret = ""
-    show_prof = False
-    if isinstance(_expert_secret, str) and _expert_secret:
+    show_prof = _bloodmap_admin_authenticated()
+    if not show_prof and isinstance(_expert_secret, str) and _expert_secret:
         with st.expander("전문가 전용 설정"):
             _expert_input = st.text_input("전문가 비밀번호", type="password", key=wkey("emergency_expert_password"))
             import hmac as _expert_hmac
@@ -913,45 +1304,74 @@ with t_home:
 
 # HOME
 with t_home:
-    # [Phase 1 UI] Plain-language labels; preserve all existing widget keys.
-    st.subheader("🚑 응급 증상 확인")
-    st.caption("현재 나타나는 증상을 모두 선택하세요. 검사 결과가 없어도 증상을 선택할 수 있습니다. 선택하지 않은 항목은 증상이 없다고 확인된 것이 아닙니다.")
-    st.caption("깨우기 어렵거나 심하게 숨이 차는 등 위급한 증상이 있으면 입력을 마칠 때까지 기다리지 말고 119에 연락하세요.")
-    st.markdown("**의식 · 호흡 · 가슴 · 머리**")
-    confusion = st.checkbox("깨우기 어렵거나 갑자기 정신이 혼란스러워요 (의식저하/혼돈)", key=wkey("sym_confusion"))
-    dyspnea = st.checkbox("숨쉬기가 힘들어요 (호흡곤란)", key=wkey("sym_dyspnea"))
-    chest_pain = st.checkbox("가슴이 아파요 (흉통)", key=wkey("sym_chest"))
-    thunderclap = st.checkbox("갑자기 번개처럼 극심한 두통이 생겼어요", key=wkey("sym_thunderclap"))
-    visual_change = st.checkbox("시야가 이상하거나 물체가 두 개로 보여요", key=wkey("sym_visual_change"))
-    st.markdown("**출혈 · 피부 변화**")
-    hematuria = st.checkbox("소변에 피가 섞여 나와요 (혈뇨)", key=wkey("sym_hematuria"))
-    melena = st.checkbox("변이 타르처럼 검고 끈적해요 (흑색변)", key=wkey("sym_melena"))
-    hematochezia = st.checkbox("변에 피가 섞여 나와요 (혈변)", key=wkey("sym_hematochezia"))
-    petechiae = st.checkbox("피부에 눌러도 사라지지 않는 작은 붉거나 보라색 점이 생겼어요 (점상출혈)", key=wkey("sym_petechiae"))
-    st.markdown("**소변 · 구토**")
-    oliguria = st.checkbox("평소보다 소변량이 갑자기 크게 줄었어요", key=wkey("sym_oliguria"))
-    persistent_vomit = st.checkbox("구토가 6시간 넘게 계속돼요", key=wkey("sym_pvomit"))
-
-    st.subheader("응급도 요약")
+    confusion = bool(st.session_state.get(wkey('sym_confusion'), False))
+    dyspnea = bool(st.session_state.get(wkey('sym_dyspnea'), False))
+    chest_pain = bool(st.session_state.get(wkey('sym_chest'), False))
+    thunderclap = bool(st.session_state.get(wkey('sym_thunderclap'), False))
+    visual_change = bool(st.session_state.get(wkey('sym_visual_change'), False))
+    hematuria = bool(st.session_state.get(wkey('sym_hematuria'), False))
+    melena = bool(st.session_state.get(wkey('sym_melena'), False))
+    hematochezia = bool(st.session_state.get(wkey('sym_hematochezia'), False))
+    petechiae = bool(st.session_state.get(wkey('sym_petechiae'), False))
+    oliguria = bool(st.session_state.get(wkey('sym_oliguria'), False))
+    persistent_vomit = bool(st.session_state.get(wkey('sym_pvomit'), False))
     # [Phase 1] Read current profile widgets, not the previous rerun's lab cache.
     labs = {name: st.session_state.get(wkey(name)) for name in
-            ("WBC", "Ca", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN")}
+            ("WBC", "Ca", "K", "Glu", "CRP", "Hb", "P", "T.P", "Cr", "PLT", "Na", "AST", "T.B", "ANC", "Alb", "ALT", "BUN", "UA", "LDH", "iCa", "Mg", "Cl", "HCO3")}
+    labs["PLT"], _ = normalize_platelet(labs.get("PLT"), st.session_state.get(wkey("plt_input_unit_v1")))
     _home_sym = {name: st.session_state.get(wkey("sym_" + widget), False)
                  for name, widget in (("hematuria", "hematuria"), ("melena", "melena"),
                  ("hematochezia", "hematochezia"), ("chest_pain", "chest"),
                  ("dyspnea", "dyspnea"), ("confusion", "confusion"), ("oliguria", "oliguria"),
                  ("persistent_vomit", "pvomit"), ("petechiae", "petechiae"),
-                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"))}
+                 ("thunderclap", "thunderclap"), ("visual_change", "visual_change"), ('abdominal_pain', 'abdominal_pain'), ('right_lower_abdominal_pain', 'right_lower_abdominal_pain'), ('severe_abdominal_pain', 'severe_abdominal_pain'), ('abdominal_distension', 'abdominal_distension'), ('diarrhea', 'diarrhea'), ('no_stool_gas', 'no_stool_gas'), ('bilious_vomit', 'bilious_vomit'), ('chills', 'chills'), ('new_seizure', 'new_seizure'), ('focal_weakness', 'focal_weakness'), ('swallowing_difficulty', 'swallowing_difficulty'))}
+    _home_sym["pain_score"] = st.session_state.get(wkey("sym_pain_score"))
     level_tmp, reasons_tmp, contrib_tmp = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), _home_sym
     )
-    if level_tmp.startswith("🚨"):
-        st.error("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
-    elif level_tmp.startswith("🟧"):
-        st.warning("현재 상태: " + level_tmp + " — " + " · ".join(reasons_tmp))
-    else:
-        st.info("현재 상태: " + level_tmp)
+    # Display-only initial state: never suppress an actual clinical warning.
+    def _home_waiting(level, reasons, state, key, lab_names, symptoms):
+        from clinical_integration import severity_of
+        if severity_of(level) >= 2 or any(symptoms.values()) or symptoms.get("pain_score") is not None:
+            return False
+        missing_only = (
+            "미평가/미확인: ",
+            "핵심 검사 미평가/미확인: ",
+            "eGFR 산출 보류:",
+            "AKI 미평가/평가 제한",
+            "ISTH DIC 점수 미평가/평가 제한",
+            "입력된 정보에서 고위험 신호 미검출",
+        )
+        if any(not str(r).startswith(missing_only) for r in reasons):
+            return False
+        fields = tuple(lab_names) + (
+            "cur_temp", "cur_hr", "vital_sbp", "vital_dbp", "vital_spo2",
+            "vital_rr", "vital_crt", "vital_bp95s", "vital_bp95d",
+            "p1_weight", "p1_height", "p1_baseline_weight", "p1_baseline_cr",
+            "p1_cr_hours", "p1_urine", "p1_urine_hours",
+        )
+        def entered(value):
+            return value is not None and str(value).strip() != ""
+        if any(entered(state.get(key(k))) for k in fields):
+            return False
+        if state.get(key("vital_avpu")) in ("A", "V", "P", "U"):
+            return False
+        if state.get(key("vital_oxygen")) in ("실내공기", "산소 공급 중"):
+            return False
+        # Include special-test values, including non-critical selected tests.
+        prefixes = (key("dic:"), key("stx_v2_"))
+        for k in state.keys():
+            if str(k).startswith(prefixes):
+                if str(k).endswith(("_enabled", "_unit", "_category", "_context", "_reference_confirm")):
+                    continue
+                value = state.get(k)
+                if isinstance(value, bool):
+                    if value: return False
+                elif entered(value) and str(value) not in ("미확인", "모름/미확인"):
+                    return False
+        return True
 
+    _home_is_waiting = _home_waiting(level_tmp, reasons_tmp, st.session_state, wkey, labs.keys(), _home_sym)
     st.markdown("---")
 
     sym = dict(
@@ -967,7 +1387,9 @@ with t_home:
         thunderclap=thunderclap,
         visual_change=visual_change,
     )
+    sym.update({k: _home_sym[k] for k in ('abdominal_pain', 'right_lower_abdominal_pain', 'severe_abdominal_pain', 'abdominal_distension', 'diarrhea', 'no_stool_gas', 'bilious_vomit', 'chills', 'new_seizure', 'focal_weakness', 'swallowing_difficulty')})
 
+    sym["pain_score"] = _home_sym["pain_score"]
     alerts = []
     a = _try_float((labs or {}).get("ANC"))
     p = _try_float((labs or {}).get("PLT"))
@@ -975,7 +1397,7 @@ with t_home:
         alerts.append("🧠 **신경계 위중 의심** — 번개치듯 두통/시야 이상/의식장애 → 즉시 응급평가")
     if (a is not None and a < 500) and (_try_float(st.session_state.get(wkey("cur_temp"))) and _try_float(st.session_state.get(wkey("cur_temp"))) >= 38.0):
         alerts.append("🔥 **발열성 호중구감소증 의심** — ANC<500 + 발열 → 즉시 항생제 평가")
-    if (p is not None and p < 20000) and (melena or hematochezia or petechiae):
+    if (p is not None and p < 20) and (melena or hematochezia or petechiae):
         alerts.append("🩸 **출혈 고위험** — 혈소판<20k + 출혈징후 → 즉시 병원")
     if oliguria and persistent_vomit:
         alerts.append("💧 **중등~중증 탈수 가능** — 소변 급감 + 지속 구토 → 수액 고려")
@@ -984,20 +1406,10 @@ with t_home:
     if alerts:
         for msg in alerts:
             st.error(msg)
-    else:
-        st.caption("입력된 정보에서 추가 위험 조합이 감지되지 않았습니다. 응급상황을 배제할 수는 없습니다.")
 
     level, reasons, contrib = emergency_level(
         labs, st.session_state.get(wkey("cur_temp")), st.session_state.get(wkey("cur_hr")), sym
     )
-    if level.startswith("🚨"):
-        st.error("응급도: " + level + " — " + " · ".join(reasons))
-    elif level.startswith("🟧"):
-        st.warning("응급도: " + level + " — " + " · ".join(reasons))
-    else:
-        st.info("응급도: " + level + (" — " + " · ".join(reasons) if reasons else ""))
-
-
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     # ======= 홈: 피드백 (응급도 체크 하단) =======
     with st.expander("💬 피드백(앱 개선 제안/오류 신고)", expanded=False):
@@ -1019,7 +1431,7 @@ with t_home:
             None  # rerun removed
 
         with col_fb1:
-            st.button("피드백 저장(세션)", key=wkey("btn_fb_save"), on_click=_save_fb)
+            st.button("피드백 저장(세션)", key=wkey("btn_fb_save"), disabled=bool(_synthetic_profile), on_click=_save_fb)
         with col_fb2:
             st.button("피드백 지우기", key=wkey("btn_fb_clear"), on_click=_clear_fb)
     
@@ -1157,7 +1569,7 @@ with t_home:
         except Exception:
             pass
 
-        st.button("점수 저장", key=wkey("btn_fb_rate_save"), on_click=_submit_rating)
+        st.button("점수 저장", key=wkey("btn_fb_rate_save"), disabled=bool(_synthetic_profile), on_click=_submit_rating)
 
 
     # ======= 홈: 피드백 끝 =======
@@ -1297,7 +1709,7 @@ def render_symptom_explain_peds(*, stool, fever, persistent_vomit, oliguria, cou
         tips["수족구 의심"] = (t, w)
 
     try:
-        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
+        anc_val = _try_float(st.session_state.get(wkey("labs_dict"), {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
@@ -1349,6 +1761,7 @@ def _normalize_abbr(k: str) -> str:
         "TBIL": "T.B",
         "ALB": "Alb",
         "BUN": "BUN",
+        "UA": "UA", "URICACID": "UA", "LDH": "LDH", "ICA": "iCa", "MG": "Mg", "CL": "Cl", "HCO3": "HCO3",
     }
     return alias.get(k, k)
 
@@ -1388,8 +1801,51 @@ LAB_REF_PEDS = {
     "Alb": (3.8, 5.4),
     "BUN": (5, 18),
 }
+EXTRA_LABS = [("UA", "요산"), ("LDH", "젖산탈수소효소"), ("iCa", "이온화 칼슘"), ("Mg", "마그네슘"), ("Cl", "염소"), ("HCO3", "중탄산염")]
+LAB_UNITS = {"CRP":" mg/L","WBC":" ×10³/µL", "PLT":" ×10³/µL", "ANC":" /µL", "UA":" mg/dL", "LDH":" U/L", "iCa":" mmol/L", "Mg":" mg/dL", "Cl":" mmol/L", "HCO3":" mmol/L", "K":" mmol/L", "Na":" mmol/L", "Ca":" mg/dL", "P":" mg/dL", "Cr":" mg/dL", "BUN":" mg/dL", "Glu":" mg/dL", "Hb":" g/dL", "Alb":" g/dL", "T.P":" g/dL", "T.B":" mg/dL", "AST":" U/L", "ALT":" U/L"}
+
 def lab_ref(is_peds: bool):
     return LAB_REF_PEDS if is_peds else LAB_REF_ADULT
+
+# Display-only screening references: do not alter clinical thresholds or lab_validate.
+LAB_DISPLAY_EXTRA = {"K": (3.5, 5.5), "iCa": (1.12, 1.32), "Mg": (1.7, 2.4),
+                     "Cl": (98, 107), "HCO3": (22, 29)}
+
+def lab_reference_caption(abbr, is_peds, age):
+    if age is None or age < 1 or (age < 18) != bool(is_peds):
+        return "참고범위: 연령별 검사실 기준 확인 (간이 범위 적용 보류)"
+    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    if rng is None:
+        return "참고범위: 연령·검사실 기준 확인 (고정 범위 미설정)"
+    lo, hi = rng
+    # K=5.5 is the existing warning boundary, not a normal inclusive upper limit.
+    upper = f"< {hi:g}" if abbr == "K" else f"{hi:g}"
+    return f"간이 참고범위: {lo:g} ~ {upper}{LAB_UNITS.get(abbr, '')} (연령·성별·검사실 기준 우선; 정상 확정 아님)"
+
+def lab_display_status(abbr, value, is_peds, age):
+    """Display only; never changes clinical severity or validated values."""
+    import math
+    if value is None or value == "":
+        return "미입력 또는 입력 확인 필요 — 판정 보류"
+    if isinstance(value, bool):
+        return "입력 확인 필요 — 판정 보류"
+    try:
+        n = float(value)
+        if not math.isfinite(n) or n < 0: raise ValueError()
+    except (TypeError, ValueError, OverflowError):
+        return "입력 확인 필요 — 판정 보류"
+    if age is None or age < 1 or (age < 18) != bool(is_peds):
+        return ("참고범위 판정 보류 — 독립 응급 경보 별도 확인" if abbr in ("Ca", "P", "Hb", "AST", "ALT") else "연령별 기준 확인 — 판정 보류")
+    if abbr == "LDH" and n < 100:
+        return "낮을 가능성 — 단위·검사실 기준 확인"
+    rng = lab_ref(is_peds).get(abbr) or LAB_DISPLAY_EXTRA.get(abbr)
+    if rng is None:
+        return "검사실 기준 확인 — 판정 보류"
+    lo, hi = rng
+    if n < lo: return "⬇️ 간이 기준보다 낮음"
+    if n > hi or (abbr == "K" and n == hi): return "⬆️ 간이 기준보다 높음"
+    return "간이 범위 내 — 정상 확정 아님"
+
 
 def lab_validate(abbr: str, val, is_peds: bool):
     rng = lab_ref(is_peds).get(abbr)
@@ -1405,6 +1861,7 @@ def lab_validate(abbr: str, val, is_peds: bool):
     if v > hi:
         return f"⬆️ 기준치 초과({lo}~{hi})"
     return "정상범위"
+
 
 with t_labs:
     st.subheader("피수치 입력 — 붙여넣기 지원 (견고)")
@@ -1428,6 +1885,7 @@ with t_labs:
         ("Cr", "크레아티닌"),
         ("PLT", "혈소판"),
         ("Na", "나트륨"),
+        ("K", "칼륨(mmol/L)"),
         ("AST", "AST"),
         ("T.B", "총빌리루빈"),
         ("ANC", "절대호중구"),
@@ -1435,6 +1893,8 @@ with t_labs:
         ("ALT", "ALT"),
         ("BUN", "BUN"),
     ]
+    order += EXTRA_LABS
+    st.caption("소아 참고범위는 간이 범위입니다. 연령·성별·검사실별 참고치가 우선이며 정상 판정이 아닙니다.")
     with st.expander("📋 검사값 붙여넣기(자동 인식)", expanded=False):
         pasted = st.text_area("예: WBC: 4.5\nHb 12.3\nPLT, 200\nNa 140 mmol/L", height=120, key=wkey("labs_paste"))
         if st.button("붙여넣기 파싱 → 적용", key=wkey("parse_paste")):
@@ -1449,40 +1909,93 @@ with t_labs:
                         parts = [p for p in parts if p.strip()]
                         if len(parts) >= 2:
                             k = _normalize_abbr(parts[0])
-                            v = _try_float(parts[1])
-                            if k and (v is not None):
+                            v = parts[1].strip()
+                            if k in dict(order):
                                 parsed[k] = v
                                 continue
                         toks = s.split()
                         if len(toks) >= 2:
                             k = _normalize_abbr(toks[0])
-                            v = _try_float(" ".join(toks[1:]))
-                            if k and (v is not None):
+                            v = " ".join(toks[1:])
+                            if k in dict(order):
                                 parsed[k] = v
                 if parsed:
                     for abbr, _ in order:
                         if abbr in parsed:
-                            st.session_state[wkey(abbr)] = parsed[abbr]
+                            st.session_state[wkey(abbr)] = str(parsed[abbr])
                     st.success(f"적용됨: {', '.join(list(parsed.keys())[:12])} ...")
                 else:
                     st.info("인식 가능한 수치를 찾지 못했습니다. 줄마다 '항목 값' 형태인지 확인해주세요.")
             except Exception:
                 st.error("파싱 중 예외가 발생했지만 앱은 계속 동작합니다. 입력 형식을 다시 확인하세요.")
 
+    st.caption("PLT는 결과지 단위를 선택하고 원래 숫자를 입력하세요. WBC는 ×10³/µL, ANC는 /µL. CRP는 검사결과 단위를 선택하세요. 판정 및 보고서는 mg/L로 환산합니다.")
+    plt_unit = st.selectbox("혈소판(PLT) 검사결과 단위", ["미확인", "×10³/µL", "/µL"], key=wkey("plt_input_unit_v1"), help="검사 결과지 단위를 선택하세요. 12 ×10³/µL와 12,000 /µL는 같은 수치입니다.")
+    crp_unit = st.selectbox("CRP 검사결과 단위", ["미확인", "mg/L", "mg/dL"], key=wkey("crp_input_unit_v1"))
+    ca_units = {k: st.selectbox(f"{k} 검사결과 단위", ["미확인", "mg/dL", "mmol/L", "mEq/L"], key=wkey(k + "_input_unit_v1"), index=1 if k == "Ca" else 2) for k in ("Ca", "iCa")}
+    st.caption("칼슘 단위는 기존 입력 형식이 기본값입니다. 결과지와 일치하는지 확인하세요.")
+    from data_integrity_guard import normalize_crp, validate_labs, calcium_normalize
+    from renal_guard import confirmed_age
+    reference_age = confirmed_age(st.session_state, wkey)
     cols = st.columns(4)
     values = {}
+    input_errors = []
     for i, (abbr, kor) in enumerate(order):
         with cols[i % 4]:
-            val = st.text_input(f"{abbr} — {kor}", value=str(st.session_state.get(wkey(abbr), "")), key=wkey(abbr))
-            values[abbr] = _try_float(val)
+            unit = LAB_UNITS.get(abbr, "")
+            lab_key = wkey(abbr)
+            # Text widgets require string session values, including pasted legacy values.
+            if lab_key not in st.session_state:
+                st.session_state[lab_key] = ""
+            elif not isinstance(st.session_state[lab_key], str):
+                raw = st.session_state[lab_key]
+                st.session_state[lab_key] = "" if raw is None else str(raw)
+            if abbr == "PLT":
+                unit = " (단위 선택 필요)" if plt_unit == "미확인" else " " + plt_unit
+            if abbr == "CRP": unit = " (" + crp_unit + ")"
+            if abbr in ca_units: unit = " (" + ca_units[abbr] + ")"
+            val = st.text_input(f"{abbr} — {kor}{unit}", key=lab_key)
+            st.caption(lab_reference_caption(abbr, use_peds, reference_age))
+            plt_error = None
+            if abbr == "PLT" and str(val).strip():
+                values[abbr], plt_error = normalize_platelet(val, plt_unit)
+                if values[abbr] is not None:
+                    st.caption(f"판정용 PLT: {values[abbr]:g} ×10³/µL")
+            elif abbr == "CRP":
+                values[abbr], plt_error = normalize_crp(val, crp_unit)
+                if values[abbr] is not None: st.caption(f"판정용 CRP: {values[abbr]:g} mg/L")
+            elif abbr in ca_units:
+                result = calcium_normalize(val, ca_units[abbr], analyte=abbr)
+                values[abbr] = result["value"]
+                if result["status"] == "HOLD_UNIT": plt_error = f"원본 수치 {result['raw']} (단위 미확인)"
+                if values[abbr] is not None: st.caption(f"판정용 {abbr}: {values[abbr]:g}{LAB_UNITS[abbr]}")
+            else:
+                values[abbr] = _try_float(val)
+            checked, integrity_errors = validate_labs({abbr: values[abbr]})
+            values[abbr] = checked[abbr]
+            for error in integrity_errors:
+                input_errors.append(error)
+                st.warning(error)
             if str(val).strip() and values[abbr] is None:
-                st.warning("수치 형식 확인: 숫자만 입력하세요 (예: 1,200 또는 1.2).")
-            msg = lab_validate(abbr, values[abbr], use_peds)
-            if msg:
-                st.caption(("✅ " if msg == "정상범위" else "⚠️ ") + msg)
-    labs_dict = st.session_state.get("labs_dict", {})
+                if abbr == "PLT" and plt_error == "혈소판 단위 미확인":
+                    msg = "혈소판이 낮을 가능성이 있습니다. 검사 결과지의 단위를 확인해 주세요."
+                else:
+                    msg = f"{abbr} 입력 오류: {plt_error or '음수 또는 숫자 형식 오류'} — 임상 판정 제외"
+                    if abbr == "CRP":
+                        from safety_precision import crp_held_text
+                        held = crp_held_text(val, crp_unit)
+                        if held: msg = "CRP: " + held
+                input_errors.append(msg)
+                st.warning(msg)
+            if str(val).strip():
+                st.caption(lab_display_status(abbr, values[abbr], use_peds, reference_age))
+    from emergency_engine import sanitize_labs
+    st.session_state[wkey("lab_input_errors")] = input_errors
+    labs_dict, _ = sanitize_labs(st.session_state.get(wkey("labs_dict"), {}))
     labs_dict.update(values)
-    st.session_state["labs_dict"] = labs_dict
+    st.session_state[wkey("labs_dict")] = labs_dict
+    from renal_guard import render_renal
+    render_renal(st,wkey,st.session_state.get(wkey("age_years")),values.get("Cr"))
     st.markdown(f"**참조범위 기준:** {'소아' if use_peds else '성인'} / **ANC 분류:** {anc_band(values.get('ANC'))}")
 
 # DX
@@ -1509,10 +2022,14 @@ with t_dx:
     if not ONCO:
         st.warning("onco_map 이 로드되지 않아 기본 목록이 비어있습니다. onco_map.py를 같은 폴더나 modules/ 에 두세요.")
     groups = sorted(ONCO.keys()) if ONCO else ["혈액암", "고형암"]
-    group = st.selectbox("암 그룹", options=groups, index=0, key=wkey("onco_group_sel"))
-    diseases = sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]
+    group = st.selectbox("암 그룹", options=[None] + groups, index=0, key=wkey("onco_group_manual_v1"), format_func=lambda x: x or "미선택")
+    diseases = (sorted(ONCO.get(group, {}).keys()) if ONCO else ["ALL", "AML", "Lymphoma", "Breast", "Colon", "Lung"]) if group else []
+    if st.session_state.get(wkey("dx_manual_group_context")) != group:
+        st.session_state.pop(wkey("onco_disease_manual_v1"), None)
+        st.session_state[wkey("dx_manual_group_context")] = group
     # [PATCH] Shared diagnosis label formatter; keep original option values.
     def _format_dx_option(x):
+        if x is None: return "미선택"
         formatter = getattr(_onco, "format_dx_label", None)
         if callable(formatter):
             return formatter(x)
@@ -1521,7 +2038,7 @@ with t_dx:
         if any("\uac00" <= ch <= "\ud7a3" for ch in text) or not ko or str(ko).strip().casefold() == text.strip().casefold():
             return text
         return f"{ko} ({text})"
-    disease = st.selectbox("의심/진단명", options=diseases, index=0, key=wkey("onco_disease_sel"), format_func=_format_dx_option)
+    disease = st.selectbox("의심/진단명", options=[None] + diseases, index=0, key=wkey("onco_disease_manual_v1"), format_func=_format_dx_option, disabled=not group)
 
     # Legacy route pin disabled: st.tabs executes hidden tabs too.
     if False:
@@ -1566,7 +2083,7 @@ with t_dx:
                        or st.session_state.get("onco_disease_sel_candidate"))
     disp = None
     try:
-        disp = dx_display(group, disease)
+        disp = dx_display(group, disease) if group and disease else "미선택"
     except Exception as _e:
         # Do not change navigation on a hidden tab error.
         if False:
@@ -1587,17 +2104,17 @@ with t_dx:
     st.session_state["dx_disp"] = disp
     st.info(f"선택: {disp}")
 
-    recs = auto_recs_by_dx(group, disease, DRUG_DB) or {}
+    recs = (auto_recs_by_dx(group, disease, DRUG_DB) or {}) if group and disease else {}
     st.caption("약제 정보 조회용 초안: 치료 권고·병용요법이 아니며 임상 검토 및 국내 허가 확인이 필요합니다. 약제 목록은 완전하지 않습니다.")
     _dx_note = getattr(_onco, "DX_DRUG_INFO_NOTES", {}).get(disease)
     if _dx_note:
         st.info(_dx_note)
     if any(recs.values()):
-        st.markdown("**관련 약제 정보 (검토용)**")
-        for cat, arr in recs.items():
-            if not arr:
-                continue
-            st.write(f"- {cat}: " + ", ".join(arr))
+        with st.expander("관련 약제 정보 (검토용, 선택)", expanded=False):
+            for cat, arr in recs.items():
+                if not arr:
+                    continue
+                st.write(f"- {cat}: " + ", ".join(arr))
     st.session_state["recs_by_dx"] = recs
 
 # ---------- Chemo helpers ----------
@@ -1736,7 +2253,13 @@ def _aggregate_all_aes(meds, db):
     return result
 # CHEMO
 with t_chemo:
-    st.subheader("항암제(진단 기반)")
+    st.subheader("항암제 (전체 선택 / 진단 관련 정보)")
+    with st.expander("항암 치료 시간축 (선택)", expanded=False):
+        st.selectbox("치료 단계", ["미확인", "유도", "공고", "강화", "유지", "기타"], key=wkey("p12_phase"))
+        st.text_input("치료 Day (프로토콜 기준)", key=wkey("p12_day"))
+        st.text_input("최근 항암 투여 시각 (KST, YYYY-MM-DD HH:MM)", key=wkey("p12_last"))
+        st.checkbox("TLS 관련 검사들이 동일 24시간 내 측정됨 (의료진 확인)", key=wkey("p12_same_day"))
+        st.caption("치료 시간축은 참고 기록이며 항암 용량이나 TLS 확진에 사용하지 않습니다.")
     group = st.session_state.get("onco_group")
     disease = st.session_state.get("onco_disease")
     recs = st.session_state.get("recs_by_dx", {}) or {}
@@ -1752,23 +2275,24 @@ with t_chemo:
         s = " ".join([str(rec.get(k, "")) for k in keys])
         return (disease_name.lower() in s.lower()) if s else False
 
-    # [PATCH] Only explicit diagnosis mappings drive the default drug list.
+    # P0: diagnosis mappings are informational, never a selection gate.
+    from onco_map import normalized_drug_options, reconcile_drug_labels, drug_identity_index, scoped_drug_options
     label_map = {k: display_label(k, DRUG_DB) for k in DRUG_DB.keys()} if DRUG_DB else {}
-
-    _dx_context_key = wkey("chemo_dx_context")
-    if st.session_state.get(_dx_context_key) != (group, disease):
-        st.session_state.pop(wkey("chemo_show_all"), None)
-        st.session_state[_dx_context_key] = (group, disease)
-    show_all = st.toggle("전체 보기(추천 외 약물 포함)", value=False, key=wkey("chemo_show_all"))
-    if show_all:
-        pool_keys = sorted(label_map.keys())
-        st.caption("현재: 전체 약물 목록에서 선택 (진단별 관련 약제 목록이 아님)")
+    _identity, _ = drug_identity_index(DRUG_DB, ONCO)
+    recommended = list(dict.fromkeys(_identity.get(k, k) for k in recommended))
+    if recommended:
+        st.caption("진단 관련 약제 정보 (추천 처방 아님): " + ", ".join(label_map.get(k, k) for k in recommended))
     else:
-        pool_keys = recommended
-        if not pool_keys:
-            st.warning("현재 암종에 연결된 약제 정보가 없습니다. 치료제가 없다는 뜻은 아닙니다.")
-        else:
-            st.caption("현재: 진단 기반 관련 약제 목록에서 선택")
+        st.caption("진단 관련 약제 매핑 없음 — 전체 목록에서 선택할 수 있습니다.")
+    _drug_widget_key = wkey("drug_pick_manual_v1")
+    _show_all_drugs = st.checkbox("전체 등록 약제 보기", value=False, key=wkey("drug_show_all_v2"))
+    _prior_drugs = list(st.session_state.get(_drug_widget_key) or [])
+    if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
+        _prior_drugs += list(st.session_state["__synthetic_drugs"])
+    pool_keys = scoped_drug_options(DRUG_DB, ONCO, group, disease, _prior_drugs, _show_all_drugs)
+    st.caption("기본: 진단 관련 약제 및 기존 선택 · 전체 보기에서 다른 약제 선택 가능 · 처방 권고 아님")
+    if not DRUG_DB:
+        st.error("약제 DB 로딩 실패 또는 비어 있음 — 약제 안전성 평가 제한")
 
     # 4) DB 누락 경고 + 임시 등록
     missing = [k for k in pool_keys if k not in DRUG_DB]
@@ -1783,21 +2307,44 @@ with t_chemo:
     pool_labels = [label_map.get(k, str(k)) for k in pool_keys]
     unique_pairs = sorted(set(zip(pool_labels, pool_keys)), key=lambda x: x[0].lower())
     pool_labels_sorted = [p[0] for p in unique_pairs]
-    # [PATCH] Reset stale selections before widget creation when diagnosis/mode changes.
-    _drug_widget_key = wkey("drug_pick")
+    # Keep profile-scoped selections across diagnosis changes; only reconcile unavailable options.
+    _drug_widget_key = wkey("drug_pick_manual_v1")
     _drug_context_key = wkey("drug_pick_context")
-    _drug_context = (group, disease, bool(show_all), tuple(pool_labels_sorted))
+    _drug_context = tuple(pool_labels_sorted)
     if st.session_state.get(_drug_context_key) != _drug_context:
-        st.session_state.pop(_drug_widget_key, None)
+        if _drug_widget_key in st.session_state:
+            _old_drugs = list(st.session_state[_drug_widget_key] or [])
+            _kept_drugs, _unresolved_drugs = reconcile_drug_labels(_old_drugs, DRUG_DB, ONCO)
+            if _unresolved_drugs:
+                st.warning("일부 기존 약제 항목을 현재 목록에서 찾을 수 없습니다. 실제 투여 약제를 다시 확인하세요.")
+            st.session_state[_drug_widget_key] = _kept_drugs
         st.session_state[_drug_context_key] = _drug_context
-    # Full catalogue is opt-in; never preselect every drug in the database.
-    _drug_defaults = [] if show_all else pool_labels_sorted
+    # All medication selections are explicit; diagnosis mappings are lookup options only.
+    if _synthetic_profile and st.session_state.get("__synthetic_drugs") is not None:
+        st.session_state[_drug_widget_key], _unresolved_synthetic = reconcile_drug_labels(st.session_state.pop("__synthetic_drugs"), DRUG_DB, ONCO)
+        if _unresolved_synthetic:
+            st.warning("가상환자 약제 매핑 확인 필요: " + ", ".join(map(str, _unresolved_synthetic)))
+    _drug_defaults = []
     picked_labels = st.multiselect("투여/계획 약물 선택", options=pool_labels_sorted, default=_drug_defaults, key=_drug_widget_key)
     label_to_key = {lbl: key for lbl, key in unique_pairs}
     picked_keys = [label_to_key[lbl] for lbl in picked_labels if lbl in label_to_key]
     st.session_state["chemo_keys"] = picked_keys
+    _outside_mapping = [k for k in picked_keys if k not in recommended]
+    if _outside_mapping and group and disease:
+        st.info("진단 관련 목록 외 선택: " + ", ".join(label_map.get(k, k) for k in _outside_mapping) + " — 실제 투여/계획 및 프로토콜 확인. 목록 외 선택 자체는 오류나 금기가 아닙니다.")
     if not picked_keys:
         st.caption("선택된 항암제가 없습니다.")
+
+    # P1-TOXICITY-01: read-only, current-profile monitoring; no emergency changes.
+    if picked_keys:
+        from drug_toxicity import render as _render_toxicity
+        _tox_labs = {k: st.session_state.get(wkey(k)) for k in
+                     ("WBC", "ANC", "Hb", "PLT", "AST", "ALT", "T.B", "Cr", "BUN", "K", "Mg", "Ca", "P", "Na", "iCa", "Glu")}
+        _tox_labs["PLT"], _ = normalize_platelet(_tox_labs["PLT"], st.session_state.get(wkey("plt_input_unit_v1")))
+        _tox_labs, _ = sanitize_labs(_tox_labs)
+        _tox_renal = renal_evaluate(renal_profile(st,wkey), confirmed_age(st.session_state,wkey), _tox_labs.get("Cr"))
+        _render_toxicity(st, picked_keys, DRUG_DB, _tox_labs, _tox_renal,
+                         [st.session_state.get(wkey(k)) for k in ("p12_phase", "p12_day", "p12_last")])
 
     if picked_keys:
         # 선택한 약물 DB 비어있으면 경고
@@ -1927,7 +2474,7 @@ _block_spurious_home()
 
 # PEDS
 with t_peds:
-    st.subheader("소아 증상 기반 점수 + 보호자 설명 + 해열제 계산")
+    st.subheader("소아 증상 평가 + 보호자 설명 + 해열제 안내")
     render_peds_nav_md()
     c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
@@ -1984,7 +2531,7 @@ with t_peds:
                         except Exception:
                             st.info("용량 계산 모듈이 준비되지 않았습니다.")
                     else:
-                        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+                        __import__('antipyretic_guard').render_interval_reference(st)
     # 추가: 가래/쌕쌕거림(천명)
     g1, g2 = st.columns(2)
     with g1:
@@ -2023,14 +2570,14 @@ with t_peds:
 
     # ANC 기반 음식 안전 가이드(저호중구 시)
     try:
-        anc_val = _try_float(st.session_state.get("labs_dict", {}).get("ANC"))
+        anc_val = _try_float(st.session_state.get(wkey("labs_dict"), {}).get("ANC"))
     except Exception:
         anc_val = None
     if anc_val is not None and anc_val < 1000:
         st.warning("🍽️ 저호중구 시 음식 안전: **생야채/생과일 껍질**은 피하고, **완전 가열** 후 섭취하세요. 남은 음식은 **2시간 이후 섭취 비권장**. 멸균·살균 식품 권장.")
 
     # 추가: 최고 체온(°C)와 레드 플래그 체크
-    max_temp = st.number_input("최고 체온(°C)", min_value=34.0, max_value=43.5, step=0.1, format="%.1f", key=wkey("p_max_temp"))
+    max_temp = st.number_input("최고 체온(°C)", min_value=34.0, max_value=43.5, value=None, step=0.1, format="%.1f", key=wkey("p_max_temp"))
     col_rf1, col_rf2, col_rf3, col_rf4 = st.columns(4)
     with col_rf1:
         red_seizure = st.checkbox("경련/의식저하", key=wkey("p_red_seizure"))
@@ -2041,13 +2588,26 @@ with t_peds:
     with col_rf4:
         red_dehydration = st.checkbox("탈수 의심(눈물↓·입마름)", key=wkey("p_red_dehyd"))
 
+    from clinical_integration import PED_OBSERVATIONS, pediatric_observation_screen, pediatric_observation_status
+    st.markdown("#### 보호자가 관찰한 위험 증상")
+    st.caption("소아 모드 또는 확인된 소아 연령에서 통합 응급 평가에 반영합니다. 미선택은 미확인일 수 있습니다.")
+    _obs_options = ['미확인', '없음', '있음']
+    for _heading, _group in [('호흡·의식 (즉시 확인)', PED_OBSERVATIONS[:4]), ('섭취·구토·행동', PED_OBSERVATIONS[4:])]:
+        st.markdown(f"**{_heading}**")
+        _cols = st.columns(2)
+        for _i, (_obs_key, _obs_label, _obs_grade) in enumerate(_group):
+            with _cols[_i % 2]:
+                st.radio(_obs_label, _obs_options, index=_obs_options.index(pediatric_observation_status(st.session_state, wkey, _obs_key)), key=wkey(_obs_key + '_status_v2'), horizontal=True)
+    _unknown_obs = sum(pediatric_observation_status(st.session_state, wkey, k) == '미확인' for k, _, _ in PED_OBSERVATIONS)
+    st.caption(f"보호자 관찰 항목 미확인: {_unknown_obs}/8 — 미확인은 증상 없음이 아닙니다.")
+
     # P0: symptom-first screening; never default to a green safety verdict.
     oncology_context = st.selectbox("현재 항암치료 중이거나 면역저하 상태인가요?", ["모름/미확인", "예", "아니오"], key=wkey("p_triage_oncology"))
     try:
         from emergency_engine import assess_pediatric
         risk_badge, risk_message, risk_reasons = assess_pediatric(
             fever=fever, max_temp=max_temp, anc=anc_val,
-            age_years=st.session_state.get(wkey("age_years")),
+            age_years=confirmed_age(st.session_state, wkey),
             oncology={"예": True, "아니오": False}.get(oncology_context),
             persistent_vomit=persistent_vomit, oliguria=oliguria, petechiae=petechiae,
             red_seizure=red_seizure, red_bloodstool=red_bloodstool,
@@ -2057,6 +2617,13 @@ with t_peds:
         )
     except Exception:
         risk_badge, risk_message, risk_reasons = "⚠️", "판정 불가: 의료진에게 증상을 확인하세요.", []
+    _ped_floor, _ped_reasons = pediatric_observation_screen(st.session_state, wkey, {"ANC": anc_val}, st.session_state.get(wkey("cur_temp")))
+    if _ped_floor >= 2:
+        from safety_precision import location_action
+        risk_badge, risk_message = "🚨", location_action(_ped_floor, st.session_state.get(wkey("patient_location_v1")))
+    elif _ped_floor == 1 and risk_badge == "⚪":
+        risk_badge, risk_message = "🟠", "의료진 상담 및 재평가 필요"
+    risk_reasons = list(dict.fromkeys(risk_reasons + _ped_reasons))
     risk_text = f"{risk_badge} {risk_message}" + (" — " + " / ".join(risk_reasons) if risk_reasons else "")
     if risk_badge == "🚨":
         st.error(risk_text)
@@ -2067,7 +2634,7 @@ with t_peds:
     st.caption("호흡곤란, 의식저하, 심한 증상 또는 이동이 어려운 경우 119. 항암치료 중 발열은 즉시 치료팀에 연락하세요.")
 
     # ORS(경구수분보충) 가이드 — 설사/지속구토/소변감소 시 노출
-    if (stool != "없음") or persistent_vomit or oliguria or red_dehydration:
+    if _ped_floor < 2 and risk_badge != "🚨" and not red_seizure and st.session_state.get(wkey("vital_avpu")) not in ("V", "P", "U") and ((stool != "없음") or persistent_vomit or oliguria or red_dehydration):
         with st.expander("🥤 ORS 경구 수분 보충 가이드", expanded=False):
             st.markdown("- 5~10분마다 소량씩, 구토가 멎으면 양을 서서히 늘립니다.")
             st.markdown("- 차가운 온도보다는 **미지근한 온도**가 흡수에 유리할 수 있습니다.")
@@ -2137,9 +2704,12 @@ with t_peds:
         score["수족구 의심"] += 40
 
     ordered = sorted(score.items(), key=lambda x: x[1], reverse=True)
-    st.write("• " + " / ".join([f"{k}: {v}" for k, v in ordered if v > 0]) if any(v > 0 for _, v in ordered) else "• 특이 점수 없음")
+    with st.expander("검증 전 내부 참고 점수 (진단·확률 아님)", expanded=False):
+        st.caption("임상 검증되지 않은 규칙 가중치입니다. 질환 확률, 진단, 응급도 또는 안전 판정에 사용하지 않습니다.")
+        st.write("• " + " / ".join([f"{k}: {v}" for k, v in ordered if v > 0]) if any(v > 0 for _, v in ordered) else "• 양성 가중치 없음")
     # 보호자 설명 렌더 + peds_notes 저장
-    render_caregiver_notes_peds(
+    if _ped_floor < 2:
+        render_caregiver_notes_peds(
         stool=stool, fever=fever, persistent_vomit=persistent_vomit, oliguria=oliguria,
         cough=cough, nasal=nasal, eye=eye, abd_pain=abd_pain, ear_pain=ear_pain,
         rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, max_temp=max_temp
@@ -2148,7 +2718,7 @@ with t_peds:
         notes = build_peds_notes(
             stool=stool, fever=fever, persistent_vomit=persistent_vomit, oliguria=oliguria,
             cough=cough, nasal=nasal, eye=eye, abd_pain=abd_pain, ear_pain=ear_pain,
-            rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, duration=duration_val, score=score, max_temp=max_temp, red_seizure=red_seizure, red_bloodstool=red_bloodstool, red_night=red_night, red_dehydration=red_dehydration
+            rash=rash, hives=hives, migraine=migraine, hfmd=hfmd, sputum=sputum, wheeze=wheeze, duration=duration_val, score=None, max_temp=max_temp, red_seizure=red_seizure, red_bloodstool=red_bloodstool, red_night=red_night, red_dehydration=red_dehydration
         )
     except Exception:
         notes = ""
@@ -2164,17 +2734,29 @@ with t_peds:
 
         pass
 
-    notes = risk_text + "\n" + notes
+    notes = risk_text + "\n" + "\n".join(label + ": " + pediatric_observation_status(st.session_state, wkey, k) for k, label, _ in PED_OBSERVATIONS) + "\n" + notes
     st.session_state["peds_notes"] = notes
     with st.expander(f"{risk_badge} 소아 증상 요약(보고서용 저장됨)", expanded=False):
         st.text_area("요약 내용", value=notes, height=160, key=wkey("peds_notes_preview"))
 
 
     st.markdown("---")
-    st.subheader("해열제 계산기")
+    st.subheader("해열제 복용 간격 및 처방 검토")
     prev_wt = st.session_state.get(wkey("wt_peds"), 0.0)
     default_wt = _safe_float(prev_wt, 0.0)
-    wt = st.number_input("체중(kg)", min_value=0.0, max_value=200.0, value=default_wt, step=0.1, key=wkey("wt_peds_num"))
+    from renal_guard import positive
+    from antipyretic_guard import render_review, render_interval_clock
+    render_interval_clock(st,wkey)
+    from anthropometric_guard import screen as anthropometric_screen
+    _checked_body, _body_notes = anthropometric_screen(renal_profile(st,wkey), confirmed_age(st.session_state,wkey))
+    wt = _checked_body["weight"]
+    for _body_note in _body_notes:
+        st.warning(_body_note)
+    if _body_notes:
+        wt = None  # no weight-based prescription review while body data are disputed
+    st.caption(f"공통 프로필 실측 체중: {wt:g} kg" if wt else "실측 체중 미입력 — 사이드바에서 입력")
+    if wt and confirmed_age(st.session_state, wkey) is not None and confirmed_age(st.session_state, wkey)<18:
+        render_review(st,wkey,wt)
     st.session_state[wkey("wt_peds")] = wt
     if False:  # P0 safety hold: retain legacy code for reviewed reactivation
         try:
@@ -2231,7 +2813,7 @@ with t_peds:
         except Exception:
             st.info("시간 형식을 확인하세요.")
     else:
-        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+        st.caption("자동 용량 계산 및 교차복용 일정은 제공하지 않습니다.")
     st.markdown("---")
     st.subheader("보호자 체크리스트")
 
@@ -2287,7 +2869,7 @@ with t_peds:
             st.write(f"- 아세트아미노펜(160mg/5mL): **{ap_ml_1:.1f} mL** (최대 {ap_ml_max:.1f} mL) — 최소 간격 **4h**")
             st.write(f"- 이부프로펜(100mg/5mL): **{ib_ml_1:.1f} mL** (최대 {ib_ml_max:.1f} mL) — 최소 간격 **6h**")
         else:
-            st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+            __import__('antipyretic_guard').render_interval_reference(st)
     
     # --- P1-2: Antipyretic schedule chain (.ics + care hint) ---
     import datetime as _dt
@@ -2344,7 +2926,7 @@ with t_peds:
         col1, col2 = st.columns(2)
         with col1:
             ap_given = st.number_input("APAP 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("apap_given"))
-            if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics")):
+            if st.button("APAP 기록 + 다음 복용 .ics", key=wkey("apap_log_ics"), disabled=bool(_synthetic_profile)):
                 next_time = kst + _dt.timedelta(hours=4)
                 ics_text = _make_ics("다음 해열제(APAP) 복용 가능", next_time, 0, "APAP 최소 간격 4시간 (KST).")
                 base = _preferred_writable_base()
@@ -2360,7 +2942,7 @@ with t_peds:
                 st.session_state[wkey("apap_ml_24h")] = st.session_state.get(wkey("apap_ml_24h"), 0.0) + float(ap_given)
         with col2:
             ib_given = st.number_input("IBU 실제 투여량(mL)", min_value=0.0, step=0.5, value=0.0, key=wkey("ibu_given"))
-            if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics")):
+            if st.button("IBU 기록 + 다음 복용 .ics", key=wkey("ibu_log_ics"), disabled=bool(_synthetic_profile)):
                 next_time = kst + _dt.timedelta(hours=6)
                 ics_text = _make_ics("다음 해열제(IBU) 복용 가능", next_time, 0, "IBU 최소 간격 6시간 (KST).")
                 base = _preferred_writable_base()
@@ -2381,7 +2963,7 @@ with t_peds:
         if ap24 > 0 or ib24 > 0:
             st.caption(f"24시간 누적(세션 기준): APAP {ap24:.1f} mL / IBU {ib24:.1f} mL")
     else:
-        st.warning('해열제 자동 용량 계산 및 다음 복용 알림은 안전성 검증 중으로 일시 중지했습니다. 처방된 용량과 간격을 담당 의료진에게 확인하세요. 항암치료 중 발열 또는 생후 3개월 미만에서 38℃ 이상이면 해열제로 기다리지 말고 즉시 의료진에게 연락하세요.')
+        __import__('antipyretic_guard').render_interval_reference(st)
 
     # --- /P1-2 ---
     st.caption("※ 금기/주의 질환은 반드시 의료진 지시를 따르세요. 중복 복용 주의.")
@@ -2446,6 +3028,9 @@ def _annotate_special_notes(lines):
     pitfalls = "※ 해석은 임상 맥락·시간축(발현 경과)·신장/간기능 영향을 반드시 함께 보세요."
     out = []
     for ln in lines:
+        if ln.startswith(("검사값:", "입력 오류:")):
+            out.append(ln)
+            continue
         tagged = False
         for pat, note in notes_map.items():
             if re.search(pat, ln, flags=re.I):
@@ -2484,7 +3069,7 @@ with t_special:
         ss = st.session_state
         _group = ss.get("onco_group") or ss.get("group") or ss.get("dx_group") or ss.get("암종") or ss.get("진단그룹") or ss.get("G")
         _disease = ss.get("onco_disease") or ss.get("disease") or ss.get("dx_disease") or ss.get("진단") or ss.get("D")
-        _labs = next((ss.get(k) for k in ("labs_dict", "_labs_df", "labs", "LABS", "input_labs") if ss.get(k) is not None), None)
+        _labs = next((ss.get(wkey(k)) for k in ("labs_dict", "_labs_df", "labs", "LABS", "input_labs") if ss.get(wkey(k)) is not None), None)
         # write back common aliases so special_tests.py (which may read different keys) can see consistent values
         for k, v in {
             "group": _group, "dx_group": _group, "암종": _group, "G": _group,
@@ -2539,7 +3124,7 @@ with t_special:
         if not lines:
             with st.expander("ℹ️ 특수검사가 비어있나요? (열어서 확인)", expanded=False):
                 st.markdown("- 특수검사 항목을 켜고 검사값을 입력하세요. 진단 선택은 필수가 아닙니다.")
-                st.markdown("- 일부 정상값은 기존 해석 규칙상 별도 문구가 생성되지 않습니다.")
+                st.markdown("- 입력한 정량 검사값은 경고 기준 미만이어도 출력됩니다. 검사실 참고범위를 확인하세요.")
                 st.markdown("- 모듈 버전 불일치 시 위의 **리로드**로 갱신")
                 st.caption(f"컨텍스트: group={_group!r}, disease={_disease!r}, labs={'OK' if _labs is not None else 'None'}")
         # === /SPECIAL TESTS SAFE+ADAPTIVE CALL ===
@@ -2569,11 +3154,120 @@ with t_special:
         st.info("현재 표시할 해석이 없습니다. 검사값과 선택 항목을 확인하세요.")
 
 # ---------- QR helper ----------
-def _build_hospital_summary():
-    key_id = st.session_state.get("key", "(미설정)")
-    labs = st.session_state.get("labs_dict", {}) or {}
-    temp = st.session_state.get(wkey("cur_temp")) or "—"
-    hr = st.session_state.get(wkey("cur_hr")) or "—"
+def treatment_timeline():
+    from datetime import datetime
+    phase = st.session_state.get(wkey("p12_phase"), "미확인")
+    day = str(st.session_state.get(wkey("p12_day"), "")).strip()
+    last = str(st.session_state.get(wkey("p12_last"), "")).strip()
+    parts = ["치료 단계: " + phase] if phase != "미확인" else []
+    if day: parts.append("치료 Day: " + (day if day.isascii() and day.isdigit() and len(day)<=4 else "입력 오류"))
+    if last:
+        try:
+            parsed = datetime.strptime(last, "%Y-%m-%d %H:%M")
+            parts.append("최근 항암(KST): " + parsed.strftime("%Y-%m-%d %H:%M") if parsed <= now_kst().replace(tzinfo=None) else "최근 항암: 미래 시각 오류")
+        except ValueError: parts.append("최근 항암: 시각 형식 오류")
+    return parts
+
+def _report_present(value):
+    return value is not None and str(value).strip() not in ("", "—", "미확인", "미입력", "미확인/선택 안 함", "(미선택)")
+
+
+def _report_vitals(result):
+    from bloodmap_vital_p0 import vital_summary
+    return [line for line in vital_summary(result) if _report_present(line.split(": ", 1)[-1])]
+
+
+def _report_renal(profile, age, cr):
+    # Keep all findings and limitations when renal inputs exist; otherwise safety summary suffices.
+    if not (_report_present(cr) or any(_report_present(profile.get(k)) for k in
+            ("weight", "height", "baseline_weight", "baseline_cr", "cr_hours", "urine", "urine_hours"))):
+        return []
+    return renal_summary(renal_evaluate(profile, age, cr))
+
+
+def _report_reasons(reasons):
+    # Only exact known nonclinical history entries are compacted. Raw lock record is untouched.
+    prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
+    out = []
+    for reason in reasons:
+        if reason.startswith(prefix):
+            entries = reason[len(prefix):].split(" / ")
+            kept = [x for x in entries if not x.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:", "활력징후 미평가/미확인:", "통증 상세 문진 미확인:")) and x not in (
+                "eGFR 산출 보류: 안정 신기능/연령/필수 입력 확인 필요", "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+                "혈압 건강관리 참고: 안정 상태에서 반복 측정 (응급도 상승 근거 아님)",
+                "혈압 건강관리 참고(성인 모드): 연령 확인 및 반복 측정 (응급도 상승 근거 아님)",
+                "체온 37.5~37.9℃: 측정 부위·동반 증상 확인 및 안정 상태 재측정; 체온만으로 해열제 투여 결정 금지",
+                "통증 정도 미평가/미확인 — 통증 없음으로 간주하지 않음",
+                "통증 지속시간 미평가/미확인 — 짧은 통증으로 간주하지 않음",
+                "통증 보고: 위치·발생 시간·동반 증상 확인")]
+            reason = prefix + (" / ".join(dict.fromkeys(kept)) or "기존 경보 기록 보존 — 잠금 유지")
+        if reason not in out:
+            out.append(reason)
+    return out
+
+
+def _released_lock_history(state, key):
+    """Report-only, profile-scoped; never contributes to current severity."""
+    records = state.get(key("persistent_safety_lock_audit_v1"), []) or []
+    lines = []
+    for item in records[-5:]:
+        prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
+        causes = _report_reasons([prefix + " / ".join(item.get("reasons", []))])[0][len(prefix):]
+        if causes == "기존 경보 기록 보존 — 잠금 유지": causes = "원본 감사 기록 참조"
+        lines.append(f"해제된 경보 {display_triage(item.get('severity'))} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
+    return lines
+
+
+def _report_partition(reasons):
+    """Presentation only: unknown reasons remain visible, never discarded."""
+    current, limits, history = [], [], []
+    for reason in dict.fromkeys(reasons):
+        if reason.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"):
+            history.append(reason)
+        elif reason.startswith(("핵심 검사 미평가/미확인:", "미평가/미확인:",
+                "활력징후 미평가/미확인:", "eGFR 산출 보류:",
+                "AKI 미평가/평가 제한", "ISTH DIC 점수 미평가/평가 제한",
+                "통증 정도 미평가/미확인", "통증 지속시간 미평가/미확인",
+                "통증 상세 문진 미확인:")):
+            limits.append(reason)
+        else:
+            current.append(reason)
+    return current, limits, history
+
+
+def _report_preview(level, reasons, vitals, pain, history_detail):
+    # Use the same evaluated values as the export, never recalculate severity.
+    st.markdown("### 현재 평가 요약")
+    (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
+    current, limits, history = _report_partition(reasons)
+    for reason in current:
+        st.write(reason)
+    if pain is not None:
+        st.metric("통증 (NRS)", f"{pain}/10")
+    if _report_present(history_detail):
+        st.write(history_detail)
+    if vitals:
+        st.markdown("#### 입력된 활력징후")
+        for start in range(0, len(vitals), 3):
+            cols = st.columns(3)
+            for col, line in zip(cols, vitals[start:start+3]):
+                label, sep, value = line.partition(": ")
+                col.metric(label if sep else "활력", value if sep else line)
+    if history:
+        with st.expander("이전 응급 경보 기록 (현재 소견과 구분)", expanded=False):
+            for reason in history:
+                st.write(reason)
+    if limits:
+        st.markdown("#### 평가 제한")
+        for reason in limits:
+            st.caption(reason)
+    st.caption("입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
+
+
+def _build_hospital_summary(triage):
+    labs = st.session_state.get(wkey("labs_dict"), {}) or {}
+    temp = st.session_state.get(wkey("cur_temp"))
+    hr = st.session_state.get(wkey("cur_hr"))
     group = st.session_state.get("onco_group", "") or "—"
     disease = st.session_state.get("onco_disease", "") or "—"
     meds = st.session_state.get("chemo_keys", []) or []
@@ -2589,23 +3283,141 @@ def _build_hospital_summary():
         "sym_petechiae",
         "sym_thunderclap",
         "sym_visual_change",
+        "sym_abdominal_pain",
+        "sym_right_lower_abdominal_pain",
+        "sym_severe_abdominal_pain",
+        "sym_abdominal_distension",
+        "sym_diarrhea",
+        "sym_no_stool_gas",
+        "sym_bilious_vomit",
+        "sym_chills",
+        "sym_new_seizure",
+        "sym_focal_weakness",
+        "sym_swallowing_difficulty",
     ]
-    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상"]
-    sym_line = ", ".join([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)]) or "해당 없음"
-    pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu"]
+    sym_kor = ["혈뇨", "흑색변", "혈변", "흉통", "호흡곤란", "의식저하", "소변량 급감", "지속 구토", "점상출혈", "번개두통", "시야 이상", '복통', '오른쪽 아랫배 통증', '심하거나 빠르게 악화되는 복통', '복부팽만', '설사', '배변과 방귀가 모두 멈춤', '초록색 담즙성 구토', '오한', '새로 발생한 경련', '갑작스러운 한쪽 팔다리 힘 빠짐', '삼키기 어려움']
+    from safety_precision import symptom_summary, crp_held_text
+    sym_line = symptom_summary([nm for nm, kk in zip(sym_kor, sym_keys) if st.session_state.get(wkey(kk), False)], st.session_state.get(wkey("sym_pain_score")), st.session_state.get(wkey("pain_history_location")))
+    _pain = st.session_state.get(wkey("sym_pain_score"))
+    if sym_line == "선택된 증상 없음 (미확인 포함)": sym_line = ""
+    if _pain is not None: sym_line += "; 통증 정도: " + f"{_pain}/10점"
+    if _report_present(_pain_history_summary()): sym_line += "; 통증 상세: " + _pain_history_summary()
+    sym_line = sym_line.lstrip("; ")
+    if _clinical_history_summary() != "미확인": sym_line += "; 병력: " + _clinical_history_summary()
+    if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U"):
+        sym_line += "; 활력 평가상 의식저하"
+    from clinical_integration import pediatric_report_summary
+    ped_summary = pediatric_report_summary(st.session_state, wkey)
+    pick = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "K", "Ca", "Cr", "BUN", "AST", "ALT", "T.B", "Alb", "Glu", "P", "T.P"]
+    pick += [k for k, _ in EXTRA_LABS]
     lab_parts = []
     for k in pick:
         v = labs.get(k)
         if v not in (None, ""):
-            lab_parts.append(f"{k}:{v}")
-    labs_line = ", ".join(lab_parts) if lab_parts else "—"
+            unit = LAB_UNITS.get(k, "")
+            lab_parts.append(f"{k}:{v}{unit}")
+        elif str(st.session_state.get(wkey(k), "") or "").strip():
+            if k == "CRP":
+                held = crp_held_text(st.session_state.get(wkey(k)), st.session_state.get(wkey("crp_input_unit_v1")))
+                if held:
+                    lab_parts.append(f"CRP:{held}")
+                    continue
+            if k in ("Ca", "iCa"):
+                from safety_precision import calcium_held_text
+                held = calcium_held_text(st.session_state.get(wkey(k)), st.session_state.get(wkey(k + "_input_unit_v1")), k)
+                if held:
+                    lab_parts.append(f"{k}:{held}")
+                    continue
+            lab_parts.append(f"{k}:혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다." if k == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(k)), "미확인")[1] == "혈소판 단위 미확인" else (f"{k}:입력/단위 확인 필요" if k == "PLT" else f"{k}:입력 형식 오류"))
+    labs_line = " | Labs:" + ", ".join(lab_parts) if lab_parts else ""
     meds_line = ", ".join(meds) if meds else "—"
-    return f"[PIN]{key_id} | T:{temp}℃ HR:{hr} | Dx:{group}/{disease} | Sx:{sym_line} | Labs:{labs_line} | Chemo:{meds_line}"
+    triage_level, triage_reasons, _ = triage
+    from safety_precision import pain_action_context, action_priority, oncology_action_context
+    triage_reasons = action_priority(triage_level, triage_reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey))
+    risk_line = " · ".join(dict.fromkeys(r for r in triage_reasons if not r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):"))) or "입력 정보에 따른 제한적 평가"
+    if any(r.startswith("이전 평가 기록(현재 소견과 다를 수 있음):") for r in triage_reasons):
+        risk_line += " · 이전 경보 상세는 전체 보고서 참조 (잠금 유지)"
+    if st.session_state.get(wkey("persistent_safety_lock_audit_v1")):
+        risk_line += " · 해제된 과거 응급 경보 이력은 전체 보고서 참조 (현재 판정과 별개)"
+    from emergency_engine import number, coagulation_screen
+    # P0 QR hotfix: use the same module instance as the special-test UI.
+    _critical_reader = getattr(_sp, "critical_inputs", None)
+    critical = None
+    if callable(_critical_reader):
+        try:
+            critical = _critical_reader()
+        except Exception:
+            critical = None
+    _critical_unavailable = not isinstance(critical, dict)
+    if _critical_unavailable:
+        critical = {}
+        risk_line += " · 특수검사 연동 오류: 응고/젖산 등 평가 누락 가능, 의료진 확인 필요"
+    try:
+        parts = _sp.report_parts(st.session_state)
+    except Exception:
+        parts = []
+        _critical_unavailable = True
+        risk_line += " · 특수검사 전체 전달 실패: 원본 보고서 확인 필요"
+    _, score = coagulation_screen(labs, critical)
+    if score is not None: parts.append(f"ISTH 참고 점수:{score}/8")
+    special_line = "연동 오류 — 미평가 (특수검사 모듈 확인 필요)" if _critical_unavailable else (", ".join(parts) or "—")
+    if st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or st.session_state.get(wkey("sym_confusion")):
+        oral = "의식저하: 음식·음료를 입으로 주지 마세요."
+        if oral not in risk_line: risk_line = oral + " · " + risk_line
+    renal_line = "; ".join(_report_renal(renal_profile(st,wkey),st.session_state.get(wkey("age_years")),labs.get("Cr")))
+    from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
+    _age = confirmed_age(st.session_state, wkey)
+    vital_line = "; ".join(_report_vitals(vital_screen(vital_inputs(st,wkey),_age,hr,temp,{})))
+    _age_text = _age_label(st.session_state, wkey)
+    _mode = "소아" if st.session_state.get(wkey("is_peds"), False) else "성인"
+    timeline_line = "; ".join(treatment_timeline()) or "미확인"
+    fields = [("나이", _age_text), ("모드", _mode), ("환자 위치", st.session_state.get(wkey("patient_location_v1"))), ("활력", vital_line), ("신체/신장", renal_line), ("Dx", "/".join(x for x in (group,disease) if _report_present(x))), ("Sx", sym_line), ("소아 증상", ped_summary), ("Chemo", meds_line), ("치료 시간축", timeline_line), ("특수검사", special_line)]
+    chunks = [f"{label}:{value}" for label,value in fields if _report_present(value)]
+    if labs_line: chunks.append(labs_line.removeprefix(" | "))
+    chunks.insert(0, f"응급도:{display_triage(triage_level, triage_reasons)} — {risk_line}")
+    return ("가상환자 테스트 — 실제 진료 사용 금지 | " if _synthetic_profile else "") + " | ".join(chunks)
+
+def _qr_payloads(text):
+    """One plain-text QR; preserve the complete source in the existing export."""
+    budget = 1800
+    if len(text.encode('utf-8')) <= budget:
+        return [text]
+    notice = "[요약 QR: 일부 상세 정보 생략. 전체 보고서 반드시 확인. 미입력은 정상 아님.]"
+    sections = text.split(" | ")
+    prefix = []
+    if sections[0].startswith("가상환자 테스트"):
+        prefix.append(sections.pop(0))
+    if not sections or not sections[0].startswith("응급도:"):
+        return []  # Never invent a clinical summary from unstructured text.
+    risks = sections.pop(0).split(" · ")
+    required = [risks[0]] + [r for r in risks[1:] if r.startswith(("최종 행동 지침:", "Safety Lock:", "Hard Stop:", "현재 독립 평가:"))]
+    selected = prefix + list(dict.fromkeys(required))
+    def render(items):
+        return "\n".join(items + [notice])
+    if len(render(selected).encode('utf-8')) > budget:
+        return []  # No QR rather than silently dropping mandatory safety text.
+    clinical = [r for r in risks[1:] if r not in required and not r.startswith(("미평가", "핵심 검사 미평가", "eGFR 산출 보류", "AKI 미평가", "ISTH DIC 점수 미평가", "통증 상세 문진 미확인", "이전 평가 기록"))]
+    priority = ("환자 위치:", "활력:", "Labs:", "특수검사:", "Sx:", "소아 증상:", "나이:", "모드:", "Dx:", "Chemo:")
+    ordered = sorted(sections, key=lambda x: next((i for i,k in enumerate(priority) if x.startswith(k)), len(priority)))
+    for item in clinical + ordered:
+        # Keep individual observations intact, never cut a numeric value or sentence.
+        if item in selected: continue
+        if len(render(selected + [item]).encode('utf-8')) <= budget:
+            selected.append(item)
+        elif item.startswith(("Labs:", "특수검사:", "활력:", "Sx:")):
+            label, value = item.split(":", 1)
+            delimiter = ", " if label in ("Labs", "특수검사") else "; "
+            for part in value.split(delimiter):
+                entry = label + ":" + part
+                if part.strip() and entry not in selected and len(render(selected + [entry]).encode('utf-8')) <= budget:
+                    selected.append(entry)
+    return [render(selected)]
+
 
 def _qr_image_bytes(text: str) -> bytes:
     try:
         import qrcode
-        img = qrcode.make(text)
+        img = qrcode.make(text, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return buf.getvalue()
@@ -2616,15 +3428,14 @@ def _qr_image_bytes(text: str) -> bytes:
 with t_report:
     st.subheader("보고서 (.md/.txt/.pdf) — 모든 항목 포함")
 
-    key_id = st.session_state.get("key", "(미설정)")
-    labs = st.session_state.get("labs_dict", {}) or {}
+    labs = st.session_state.get(wkey("labs_dict"), {}) or {}
     group = st.session_state.get("onco_group", "")
     disease = st.session_state.get("onco_disease", "")
     meds = st.session_state.get("chemo_keys", [])
     diets = lab_diet_guides(labs, heme_flag=(group == "혈액암"))
     temp = st.session_state.get(wkey("cur_temp"))
     hr = st.session_state.get(wkey("cur_hr"))
-    age_years = _safe_float(st.session_state.get(wkey("age_years")), 0.0)
+    age_years = confirmed_age(st.session_state, wkey)
     is_peds = bool(st.session_state.get(wkey("is_peds"), False))
 
     sym_map = {
@@ -2639,26 +3450,114 @@ with t_report:
         "점상출혈": st.session_state.get(wkey("sym_petechiae"), False),
         "번개치는 듯한 두통": st.session_state.get(wkey("sym_thunderclap"), False),
         "시야 이상/복시/암점": st.session_state.get(wkey("sym_visual_change"), False),
+        '복통': st.session_state.get(wkey("sym_abdominal_pain"), False),
+        '오른쪽 아랫배 통증': st.session_state.get(wkey("sym_right_lower_abdominal_pain"), False),
+        '심하거나 빠르게 악화되는 복통': st.session_state.get(wkey("sym_severe_abdominal_pain"), False),
+        '복부팽만': st.session_state.get(wkey("sym_abdominal_distension"), False),
+        '설사': st.session_state.get(wkey("sym_diarrhea"), False),
+        '배변과 방귀가 모두 멈춤': st.session_state.get(wkey("sym_no_stool_gas"), False),
+        '초록색 담즙성 구토': st.session_state.get(wkey("sym_bilious_vomit"), False),
+        '오한': st.session_state.get(wkey("sym_chills"), False),
+        '새로 발생한 경련': st.session_state.get(wkey("sym_new_seizure"), False),
+        '갑작스러운 한쪽 팔다리 힘 빠짐': st.session_state.get(wkey("sym_focal_weakness"), False),
+        '삼키기 어려움': st.session_state.get(wkey("sym_swallowing_difficulty"), False),
     }
-    level, reasons, contrib = emergency_level(
-        labs or {},
-        temp,
-        hr,
-        {
-            "hematuria": sym_map["혈뇨"],
-            "melena": sym_map["흑색변"],
-            "hematochezia": sym_map["혈변"],
-            "chest_pain": sym_map["흉통"],
-            "dyspnea": sym_map["호흡곤란"],
-            "confusion": sym_map["의식저하"],
-            "oliguria": sym_map["소변량 급감"],
-            "persistent_vomit": sym_map["지속 구토"],
-            "petechiae": sym_map["점상출혈"],
-            "thunderclap": sym_map["번개치는 듯한 두통"],
-            "visual_change": sym_map["시야 이상/복시/암점"],
-        },
-    )
+    _report_trace = {} if _synthetic_profile else None
+    def _report_recheck():
+        return emergency_level(
+            labs or {},
+            temp,
+            hr,
+            {
+                "hematuria": sym_map["혈뇨"],
+                "melena": sym_map["흑색변"],
+                "hematochezia": sym_map["혈변"],
+                "chest_pain": sym_map["흉통"],
+                "dyspnea": sym_map["호흡곤란"],
+                "confusion": sym_map["의식저하"],
+                "oliguria": sym_map["소변량 급감"],
+                "persistent_vomit": sym_map["지속 구토"],
+                "petechiae": sym_map["점상출혈"],
+                "thunderclap": sym_map["번개치는 듯한 두통"],
+                "visual_change": sym_map["시야 이상/복시/암점"],
+                'pain_score': st.session_state.get(wkey("sym_pain_score")),
+                'abdominal_pain': sym_map['복통'],
+                'right_lower_abdominal_pain': sym_map['오른쪽 아랫배 통증'],
+                'severe_abdominal_pain': sym_map['심하거나 빠르게 악화되는 복통'],
+                'abdominal_distension': sym_map['복부팽만'],
+                'diarrhea': sym_map['설사'],
+                'no_stool_gas': sym_map['배변과 방귀가 모두 멈춤'],
+                'bilious_vomit': sym_map['초록색 담즙성 구토'],
+                'chills': sym_map['오한'],
+                'new_seizure': sym_map['새로 발생한 경련'],
+                'focal_weakness': sym_map['갑작스러운 한쪽 팔다리 힘 빠짐'],
+                'swallowing_difficulty': sym_map['삼키기 어려움'],
+            },
+            _trace=_report_trace,
+        )
+    level, reasons, contrib = _report_recheck()
 
+    from clinical_integration import severity_of
+    if _synthetic_profile and st.session_state.get('__synthetic_profile') == _synthetic_profile:
+        from test_patient import authorized as _diag_authorized
+        if _diag_authorized(st.session_state.get('__synthetic_admin_password', ''), st.secrets.get('ADMIN_PASS', '')):
+            import clinical_integration as _diag_ci
+            from emergency_engine import sanitize_labs as _diag_sanitize
+            _diag_clean, _ = _diag_sanitize(labs)
+            import hashlib as _diag_hashlib
+            from pathlib import Path as _DiagPath
+            _diag_actual, _ = _diag_ci.critical_electrolytes(_diag_clean)
+            _diag_lines = ["P0-K-HIGH-DIAG03", f"Module: {_diag_ci.__file__}",
+                           f"Module SHA256: {_diag_hashlib.sha256(_DiagPath(_diag_ci.__file__).read_bytes()).hexdigest()}",
+                           f"Report K raw: {labs.get('K')!r}", f"Sanitized K: {_diag_clean.get('K')!r}",
+                           f"Electrolyte screen: LEVEL {_diag_actual}", f"Report triage: {level}"]
+            for _probe_k in (3.0, 4.5, 5.49, 5.5, 5.8, 5.99, 6.0, 6.5):
+                _probe_level, _ = _diag_ci.critical_electrolytes({'K': _probe_k})
+                _diag_lines.append(f"K={_probe_k:g} self-test: LEVEL {_probe_level}")
+            _diag_lines.append("P0-ELECTROLYTE-PATH07")
+            for _probe_name in ("Na", "K", "iCa", "Ca", "Mg", "P", "Cl", "HCO3"):
+                _diag_lines.append(f"{_probe_name}: raw={labs.get(_probe_name)!r}, sanitized={_diag_clean.get(_probe_name)!r}")
+            _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
+            with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
+                st.code("\n".join(_diag_lines))
+    # RC13: one final integrated result, shared by both patient entry routes.
+    from safety_precision import pain_action_context, action_priority, oncology_action_context
+    _shared_actions = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey))
+    for _slot, _route in ((_home_final_slot, "home"), (_vital_final_slot, "vitals")):
+        with _slot:
+            st.markdown("### 최종 응급도 · 1등급이 가장 위급")
+            (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
+            for _reason in _shared_actions:
+                if _reason.startswith("최종 행동 지침:"):
+                    st.write(_reason)
+            st.caption("검증 중인 참고용 분류입니다. 미측정·미확인 항목은 정상으로 판단하지 않습니다.")
+            if any(r.startswith("Safety Lock:") for r in reasons):
+                st.caption("이전 응급 경보가 유지됩니다. 의료진 재평가가 필요합니다.")
+            with st.expander("의료진용 판정 근거 및 응급 경보 관리", expanded=False):
+                for _reason in _shared_actions:
+                    if not _reason.startswith("최종 행동 지침:"):
+                        st.write(_reason)
+                render_safety_lock_release(_route, _report_recheck)
+    render_safety_lock_release("report", _report_recheck)
+    _critical_report = severity_of(level) == 3
+    _unsafe_swallow = st.session_state.get(wkey("vital_avpu")) in ("V", "P", "U") or bool(sym_map["의식저하"]) or ((is_peds or (age_years is not None and age_years < 18)) and any(pediatric_observation_status(st.session_state, wkey, k) == "있음" for k in ("p_obs_unresponsive", "p_obs_seizing")))
+    from safety_precision import location_action, pain_action_context, action_priority, oncology_action_context
+    reasons = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey))
+    if severity_of(level) >= 2:
+        st.error(location_action(level, st.session_state.get(wkey("patient_location_v1")), oncology=oncology_action_context(st.session_state, wkey)) + " 보고서 작성이나 식이 조절로 지체하지 마세요.")
+    elif severity_of(level) == 1:
+        st.warning(reasons[0].removeprefix("최종 행동 지침: "))
+    if _unsafe_swallow:
+        st.error("의식저하: 음식·음료를 입으로 주지 마세요.")
+    if is_peds:
+        diets = [d.replace("기름진/튀김/술 피하기", "기름진 음식/튀김 피하기").replace("딱딱/자극 음식·술 피하고", "딱딱하거나 자극적인 음식 피하고") for d in (diets or [])]
+    # P1: display only, using the same validated labs and reference status.
+    from patient_summary import summarize as _patient_summary, render as _render_patient_summary
+    _summary_names = list(LAB_UNITS)
+    _summary_raw = {k: st.session_state.get(wkey(k)) for k in _summary_names}
+    _summary_groups = _patient_summary(labs, _summary_raw, _summary_names,
+        lambda k, v: lab_display_status(k, v, use_peds, reference_age))
+    _render_patient_summary(st, _summary_groups, severity_of(level))
     col_report, col_side = st.columns([2, 1])
 
     # ---------- 오른쪽: 기록/그래프/내보내기 ----------
@@ -2672,7 +3571,7 @@ with t_report:
         with tab_log:
             cols_btn = st.columns([1, 1, 1])
             with cols_btn[0]:
-                if st.button("➕ 현재 값을 기록에 추가", key=wkey("add_history_tab")):
+                if st.button("➕ 현재 값을 기록에 추가", key=wkey("add_history_tab"), disabled=bool(_synthetic_profile)):
                     snap = {
                         "ts": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
                         "temp": temp or "",
@@ -2681,6 +3580,8 @@ with t_report:
                         "mode": "peds" if bool(st.session_state.get(wkey("is_peds"), False)) else "adult",
                         "ref": lab_ref(bool(st.session_state.get(wkey("is_peds"), False))),
                     }
+                    renal_snapshot = renal_evaluate(renal_profile(st,wkey),age_years,labs.get("Cr"))
+                    snap["labs"].update({k:v for k,v in renal_snapshot.items() if k not in ("flags","notes") and v is not None})
                     weird = []
                     for k, v in (snap["labs"] or {}).items():
                         try:
@@ -2731,7 +3632,7 @@ with t_report:
 
         with tab_plot:
             default_metrics = ["WBC", "Hb", "PLT", "ANC", "CRP", "Na", "Cr", "BUN", "AST", "ALT", "Glu"]
-            all_metrics = sorted({*default_metrics, *list(labs.keys())})
+            all_metrics = sorted({*default_metrics, *list(labs.keys()), *(k for h in hist for k in (h.get("labs") or {}))})
             pick = st.multiselect("그래프 항목 선택", options=all_metrics, default=default_metrics[:4], key=wkey("chart_metrics_tab"))
 
             if not hist:
@@ -2839,27 +3740,56 @@ with t_report:
             sec_profile = st.checkbox("프로필/활력/모드", True if use_dflt else False, key=wkey("sec_profile"))
             sec_symptom = st.checkbox("증상 체크(홈) — (보고서에서 제외됨)", False, key=wkey("sec_symptom"))
             sec_symptom = False
-            sec_emerg = st.checkbox("응급도 평가(기여도/가중치 포함) — (보고서에서 제외됨)", False, key=wkey("sec_emerg"))
+            st.caption("응급도 안전 요약은 보고서 및 QR에 항상 포함됩니다.")
+            sec_emerg = st.checkbox("응급도 상세 기여도/가중치 (미지원)", False, key=wkey("sec_emerg"), disabled=True)
             sec_emerg = False
             sec_dx = st.checkbox("진단명(암 선택)", True if use_dflt else False, key=wkey("sec_dx"))
         with colp2:
             sec_meds = st.checkbox("항암제 요약/부작용/병용경고", True if use_dflt else False, key=wkey("sec_meds"))
-            sec_labs = st.checkbox("피수치 전항목", True if use_dflt else False, key=wkey("sec_labs"))
-            sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
+            sec_labs = st.checkbox("피수치 입력 항목", True if use_dflt else False, key=wkey("sec_labs"))
+            if severity_of(level) >= 2 or _unsafe_swallow:
+                sec_diet = False
+                with st.expander("식이가이드 (응급 평가 후 참고)", expanded=False):
+                    st.caption("응급 대응이 우선입니다. 현재 보고서에는 일반 식이 안내를 포함하지 않습니다.")
+                    if not _unsafe_swallow:
+                        for _diet in diets or []:
+                            st.write("- " + _diet)
+            else:
+                sec_diet = st.checkbox("식이가이드", True if use_dflt else False, key=wkey("sec_diet"))
             sec_special = st.checkbox("특수검사 해석(각주)", True if use_dflt else False, key=wkey("sec_special"))
 
+        from clinical_integration import plain_reasons
+        from safety_precision import pain_action_context, action_priority, oncology_action_context
+        from bloodmap_vital_p0 import vital_inputs, vital_screen
+        _preview_reasons = _report_reasons(action_priority(level, plain_reasons(reasons), st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey)))
+        _preview_vitals = _report_vitals(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{}))
+        _report_preview(level, _preview_reasons, _preview_vitals, st.session_state.get(wkey("sym_pain_score")), _pain_history_summary())
+        _released_history = _released_lock_history(st.session_state, wkey)
+        if _released_history:
+            with st.expander("해제된 응급 경보 이력 (현재 판정과 별개 · 최근 5건)"):
+                for entry in _released_history: st.text(entry)
         st.markdown("### 🏥 병원 전달용 요약 + QR")
-        qr_text = _build_hospital_summary()
-        st.code(qr_text, language="text")
-        qr_png = _qr_image_bytes(qr_text)
+        qr_text = _build_hospital_summary((level, reasons, contrib))
+        with st.expander("병원 전달용 텍스트 보기", expanded=False):
+            st.code(qr_text, language="text")
+        _payloads = _qr_payloads(qr_text)
+        qr_png = _qr_image_bytes(_payloads[0]) if _payloads else b""
         if qr_png:
-            st.image(qr_png, caption="이 QR을 스캔하면 위 요약 텍스트가 표시됩니다.", use_column_width=False)
-            st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png")
+            if _payloads[0] != qr_text:
+                st.warning("단일 QR 요약본입니다. 일부 상세 정보는 전체 보고서에서 반드시 확인하세요.")
+                with st.expander("실제 QR 내용 확인"):
+                    st.code(_payloads[0], language="text")
+            st.image(qr_png, caption="병원 전달 QR (1개)", width=320)
+            st.download_button("QR 이미지(.png) 다운로드", data=qr_png, file_name="bloodmap_hospital_qr.png", mime="image/png", key=wkey("hospital_qr_0"))
         else:
-            st.info("QR 라이브러리를 찾지 못했습니다. 위 텍스트를 그대로 공유하세요. (선택: requirements에 `qrcode` 추가)")
+            st.error("안전한 단일 QR 생성 불가. 아래 전체 텍스트를 의료진에게 전달하세요.")
+            st.code(qr_text, language="text")
+        st.download_button("병원 전달 전체 텍스트 다운로드", data=qr_text.encode('utf-8'), file_name="bloodmap_hospital_summary.txt", mime="text/plain", key=wkey("hospital_summary_txt"))
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
+        lines.append("_보고서 빌드: RC16 (참고용 분류 · 1등급이 가장 위급 · 임상 검증 전)_")
+        if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
         lines.append("> In memory of Eunseo, a little star now shining in the sky.")
@@ -2869,33 +3799,78 @@ with t_report:
         lines.append("---")
         lines.append("")
 
+        # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
+        # P0: mandatory safety summary, independent of optional report sections.
+        lines.append("## 응급도 평가 (안전 요약)")
+        lines.append(f"- 판정: {display_triage(level, reasons)}")
+        if any(r.startswith("Safety Lock:") for r in reasons):
+            lines.append("- 최종 판정은 기존 응급 경보 잠금을 포함합니다. 현재 독립 평가와 구분하세요.")
+        _pain = st.session_state.get(wkey("sym_pain_score"))
+        if _pain is not None: lines.append(f"- 통증 정도: {_pain}/10점")
+        if _report_present(_pain_history_summary()): lines.append("- 통증 상세: " + _pain_history_summary())
+        lines.append("- 기본 병력: " + _clinical_history_summary())
+        from clinical_integration import pediatric_report_summary
+        _ped_report = pediatric_report_summary(st.session_state, wkey)
+        if _ped_report: lines.append("- 소아 증상 및 보호자 관찰: " + _ped_report)
+        if _report_present(st.session_state.get(wkey("patient_location_v1"))): lines.append("- 환자 위치: " + st.session_state.get(wkey("patient_location_v1")))
+        if severity_of(level) >= 2:
+            lines.append("- 보고서 작성이나 식이 조절로 응급 평가를 지체하지 마세요.")
+        if _unsafe_swallow:
+            lines.append("- 의식저하: 음식·음료를 입으로 주지 마세요.")
+        from clinical_integration import plain_reasons
+        from safety_precision import pain_action_context, action_priority, oncology_action_context
+        _current, _limits, _history = _report_partition(_preview_reasons)
+        for reason in _current:
+            lines.append(f"- {reason}")
+        if _limits:
+            lines.append("\n### 평가 제한 사항")
+            lines.extend(f"- {reason}" for reason in _limits)
+        if _history:
+            lines.append("\n### 이전 응급 경보 기록")
+            lines.extend(f"- {reason}" for reason in _history)
+        if _released_history:
+            lines.append("\n### 해제된 응급 경보 이력 (현재 판정과 별개 · 최근 5건)")
+            lines.extend(f"- {entry}" for entry in _released_history)
+        lines.append("\n### 의료진용 상세 평가")
+        _shown = set(_preview_reasons)
+        for reason in _report_reasons(reasons):
+            if reason not in _shown:
+                lines.append(f"- {reason}")
+        lines.append("- 입력 정보 기반 선별 결과이며 진단 또는 안전 보장이 아닙니다.")
+        lines.append("")
+
         if sec_profile:
             lines.append("## 프로필/활력/모드")
-            lines.append(f"- 키(별명#PIN): {key_id}")
-            lines.append(f"- 나이(년): {age_years}")
+            lines.append("- 환자 식별정보: 개인정보 보호를 위해 제외")
+            if _report_present(_age_label(st.session_state, wkey)): lines.append(f"- 나이: {_age_label(st.session_state, wkey)}")
             lines.append(f"- 모드: {'소아' if is_peds else '성인'}")
-            lines.append(f"- 체온(℃): {temp if temp not in (None, '') else '—'}")
-            lines.append(f"- 심박수(bpm): {hr if hr not in (None, '') else '—'}")
             lines.append("")
-        # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
-        # (제외됨) 응급도 평가(기여도/가중치 포함) 섹션은 보고서에서 제거되었습니다.
-
-        if sec_dx:
+        from bloodmap_vital_p0 import vital_inputs, vital_screen, vital_summary
+        _vital_report = _report_vitals(vital_screen(vital_inputs(st,wkey),confirmed_age(st.session_state, wkey),hr,temp,{}))
+        if _vital_report:
+            lines.append("## 추가 활력징후")
+            lines.extend("- "+x for x in _vital_report)
+            lines.append("")
+        _renal_report = _report_renal(renal_profile(st,wkey),age_years,labs.get("Cr"))
+        if _renal_report:
+            lines.append("## 신체정보 / 신장기능")
+            lines.extend("- "+x for x in _renal_report)
+            lines.append("")
+        if sec_dx and (group or disease):
             lines.append("## 진단명(암)")
-            lines.append(f"- 그룹: {group or '(미선택)'}")
-            lines.append(f"- 질환: {disease or '(미선택)'}")
+            if group: lines.append(f"- 그룹: {group}")
+            if disease: lines.append(f"- 질환: {disease}")
             lines.append("")
 
-        if sec_meds:
+        if sec_meds and (meds or treatment_timeline()):
             lines.append("## 항암제 요약")
+            lines.extend("- " + x for x in treatment_timeline())
             if meds:
                 for m in meds:
                     try:
                         lines.append(f"- {display_label(m, DRUG_DB)}")
                     except Exception:
                         lines.append(f"- {m}")
-            else:
-                lines.append("- (없음)")
             lines.append("")
 
             warns, notes = check_chemo_interactions(meds)
@@ -2925,7 +3900,7 @@ with t_report:
                     lines.append("")
 
         if sec_labs:
-            lines.append("## 피수치 (모든 항목)")
+            lab_lines = []
             all_labs = [
                 ("WBC", "백혈구"),
                 ("Ca", "칼슘"),
@@ -2937,6 +3912,7 @@ with t_report:
                 ("Cr", "크레아티닌"),
                 ("PLT", "혈소판"),
                 ("Na", "나트륨"),
+        ("K", "칼륨(mmol/L)"),
                 ("AST", "AST"),
                 ("T.B", "총빌리루빈"),
                 ("ANC", "절대호중구"),
@@ -2944,11 +3920,30 @@ with t_report:
                 ("ALT", "ALT"),
                 ("BUN", "BUN"),
             ]
+            all_labs += EXTRA_LABS
             for abbr, kor in all_labs:
                 v = labs.get(abbr) if isinstance(labs, dict) else None
-                lines.append(f"- {abbr} ({kor}): {v if v not in (None, '') else '—'}")
-            lines.append(f"- ANC 분류: {anc_band(labs.get('ANC') if isinstance(labs, dict) else None)}")
-            lines.append("")
+                unit = LAB_UNITS.get(abbr, "")
+                if v not in (None, ""):
+                    lab_lines.append(f"- {abbr} ({kor}): {v}{unit} | {lab_reference_caption(abbr, use_peds, reference_age)} | {lab_display_status(abbr, v, use_peds, reference_age)}")
+                elif str(st.session_state.get(wkey(abbr), "") or "").strip():
+                    from safety_precision import crp_held_text
+                    held = crp_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey("crp_input_unit_v1"))) if abbr == "CRP" else None
+                    if abbr in ("Ca", "iCa"):
+                        from safety_precision import calcium_held_text
+                        held = calcium_held_text(st.session_state.get(wkey(abbr)), st.session_state.get(wkey(abbr + "_input_unit_v1")), abbr)
+                    if held:
+                        lab_lines.append(f"- {abbr} ({kor}): {held}")
+                    elif abbr == "PLT" and st.session_state.get(wkey("plt_input_unit_v1")) == "미확인" and normalize_platelet(st.session_state.get(wkey(abbr)), "미확인")[1] == "혈소판 단위 미확인":
+                        lab_lines.append(f"- {abbr} ({kor}): 혈소판 단위를 확인해 주세요. 정확한 수치는 아직 알 수 없습니다.")
+                    else:
+                        lab_lines.append(f"- {abbr} ({kor}): 입력/단위 확인 필요 — 정량적 판정 보류" if abbr == "PLT" else f"- {abbr} ({kor}): 입력 형식 오류 — 재확인 필요")
+            if lab_lines:
+                lines.append("## 피수치 (입력 항목)")
+                lines.extend(lab_lines)
+                if isinstance(labs, dict) and labs.get("ANC") not in (None, ""):
+                    lines.append(f"- ANC 분류: {anc_band(labs.get('ANC'))}")
+                lines.append("")
 
         if sec_diet:
             dlist = diets or []
@@ -2967,12 +3962,13 @@ with t_report:
                 lines.append("")
 
         lines.append("---")
-        lines.append("### 🏥 병원 전달용 텍스트 (QR 동일 내용)")
-        lines.append(_build_hospital_summary())
+        lines.append("### 🏥 병원 전달용 텍스트 (전체 원본 · QR 요약과 구분)")
+        lines.append(qr_text)
         lines.append("")
 
         md = "\n".join(lines)
-        st.code(md, language="markdown")
+        with st.expander("전체 보고서 / 의료진용 상세 평가", expanded=False):
+            st.code(md, language="markdown")
         st.download_button("💾 보고서 .md 다운로드", data=md.encode("utf-8"), file_name="bloodmap_report.md", mime="text/markdown")
         txt_data = md.replace("**", "")
         st.download_button("📝 보고서 .txt 다운로드", data=txt_data.encode("utf-8"), file_name="bloodmap_report.txt", mime="text/plain")
@@ -3005,19 +4001,22 @@ def render_graph_panel():
     # PIN 형식 확인은 소유권 인증이 아니므로 서버 전체 CSV 열람 금지.
     # 세션별 무작위 저장 ID로 신규 파일만 접근; 기존 파일은 수동 이관.
     import secrets
-    from graph_io import save, load
+    from graph_io import save_encrypted, load_encrypted
     profile = st.session_state.get("key", "guest#PIN")
     ids = st.session_state.setdefault("_graph_storage_ids", {})
     if profile not in ids:
         ids[profile] = secrets.token_hex(32)
     storage_id = ids[profile]
     hist = st.session_state.setdefault("_lab_history_by_profile", {}).setdefault(profile, [])
-    if st.button("현재 세션 기록 외부 저장", key=wkey("g2_save")):
+    if st.button("현재 세션 기록 외부 저장", key=wkey("g2_save"), disabled=bool(_synthetic_profile)):
         rows = [{"ts": h.get("ts", ""), **(h.get("labs") or {})} for h in hist]
         if not rows:
             st.info("저장할 기록이 없습니다.")
         else:
-            _, saved = save(storage_id, df=pd.DataFrame(rows), base_dir=base_dir)
+            try:
+                saved = save_encrypted(storage_id, pd.DataFrame(rows), base_dir=base_dir)
+            except Exception:
+                saved = None
             if saved:
                 st.success("현재 세션 기록을 외부 저장했습니다.")
             else:
@@ -3025,16 +4024,23 @@ def render_graph_panel():
     mode = st.radio("데이터 소스", ["세션 기록", "CSV 파일"], horizontal=True, key=wkey("g2_mode"))
     df = None
     if mode == "CSV 파일":
-        _, path = load(storage_id, base_dir=base_dir)
         uploaded = st.file_uploader("본인 기록 CSV 직접 불러오기", type=["csv"], key=wkey("g2_upload"))
         try:
             if uploaded is not None:
-                df = pd.read_csv(uploaded)
-            elif path:
-                df = pd.read_csv(path)
+                if uploaded.size > 5 * 1024 * 1024:
+                    raise ValueError("CSV size limit")
+                df = pd.read_csv(uploaded, nrows=10001)
+                if len(df) > 10000 or len(df.columns) > 256:
+                    raise ValueError("CSV dimensions")
             else:
-                st.info("현재 세션 저장 파일이 없습니다. 기존 CSV는 직접 불러오세요.")
+                import io
+                payload = load_encrypted(storage_id, base_dir=base_dir)
+                if payload is not None:
+                    df = pd.read_csv(io.BytesIO(payload))
+                else:
+                    st.info("현재 세션 저장 파일이 없습니다. 기존 CSV는 직접 불러오세요.")
         except Exception:
+            df = None
             st.error("CSV를 읽을 수 없습니다.")
 
     # 세션 기록 → DataFrame
@@ -3083,7 +4089,7 @@ def render_graph_panel():
             pass
 
     # 항목 선택
-    candidates = ["WBC", "Hb", "PLT", "CRP", "ANC", "Na", "Cr", "BUN", "AST", "ALT", "Glu"]
+    candidates = ["WBC", "Hb", "PLT", "CRP", "ANC", "Na", "Cr", "BUN", "AST", "ALT", "Glu", "weight_kg", "height_cm", "BSA_m2", "BMI", "eGFR", "urine_ml_kg_h", "AKI_stage"]
     cols_avail = [c for c in candidates if c in df.columns]
     if not cols_avail:
         cols_avail = [c for c in df.columns if c not in ["_ts", "ts", "date", "Date", "timestamp", "Timestamp", "time", "Time", "sample_time"]]
@@ -3104,6 +4110,10 @@ def render_graph_panel():
     if not picks:
         st.info("표시할 항목을 선택하세요.")
         return
+
+    # P1-TREND-01: read-only analysis of the current profile's selected records.
+    from lab_trend import render_trends
+    render_trends(st, df, picks, time_col, mode, wkey)
 
     # 플롯
     if plt is None:
@@ -3276,7 +4286,7 @@ def render_feedback_box(default_category: str = "일반 의견", page_hint: str 
         category = st.selectbox("분류", categories, index=default_index, key="fb_cat")
         rating = st.slider("전반적 만족도", 1, 5, 4, key="fb_rating")
         msg = st.text_area("메시지", placeholder="자유롭게 적어주세요.", key="fb_msg")
-        if st.form_submit_button("보내기", use_container_width=True):
+        if st.form_submit_button("보내기", use_container_width=True, disabled=bool(_synthetic_profile)):
             row = {
                 "ts_kst": _kst_now().strftime("%Y-%m-%d %H:%M:%S"),
                 "name_or_nick": (name or "").strip(),
@@ -3295,9 +4305,15 @@ def render_feedback_box(default_category: str = "일반 의견", page_hint: str 
             st.success("고맙습니다! 피드백이 저장되었습니다. (KST 기준)")
 
 def render_feedback_admin() -> None:
-    pwd = st.text_input("관리자 비밀번호", type="password", key="fb_admin_pwd")
-    admin_pw = st.secrets.get("ADMIN_PASS", "9047")
-    if admin_pw and pwd == admin_pw:
+    pwd = st.text_input("관리자 비밀번호 (기존 방식)", type="password", key="fb_admin_pwd") if not _bloodmap_admin_authenticated() else ""
+    import hmac
+    try:
+        admin_pw = st.secrets.get("ADMIN_PASS", "")
+    except Exception:
+        admin_pw = ""
+    if not isinstance(admin_pw, str) or not admin_pw.strip():
+        admin_pw = ""
+    if _bloodmap_admin_authenticated() or (admin_pw and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8"))):
         if os.path.exists(_FEEDBACK_CSV):
             try:
                 df = pd.read_csv(_FEEDBACK_CSV)
@@ -3312,6 +4328,14 @@ def render_feedback_admin() -> None:
 
 def attach_feedback_sidebar(page_hint: str = "Sidebar") -> None:
     with st.sidebar:
+        with st.expander("🔐 관리자 인증"):
+            _bloodmap_admin_login()
+        if _bloodmap_admin_authenticated():
+            with st.expander("Clinical Precision 2.0 — 배포 무결성"):
+                from safety_precision import verify_release
+                from pathlib import Path
+                result = verify_release(Path(__file__).resolve().parent)
+                st.write(result)
         st.markdown("### 💬 의견 보내기")
         set_current_tab_hint(page_hint or "Sidebar")
         render_feedback_box(default_category="일반 의견", page_hint=page_hint or "Sidebar")
@@ -3360,6 +4384,7 @@ def _select_tab_by_label(label: str):
 _label_by_route = {
     "home": "🏠 홈",
     "peds": "👶 소아 증상",
+    "vitals": "🩺 활력징후",
     "dx": "🧬 암 선택",
     "chemo": "💊 항암제(진단 기반)",
     "labs": "🧪 피수치 입력",
@@ -3491,36 +4516,7 @@ def _set_beta(val: bool) -> None:
     except Exception:
         pass
 
-# Monkeypatch expander: if beta OFF and title contains beta markers, SKIP body.
-try:
-    import streamlit as _st_beta
-except Exception:
-    _st_beta = None
-
-if _st_beta is not None and not getattr(_st_beta, "_beta_gate_installed", False):
-    try:
-        _orig_expander = getattr(_st_beta, "expander", None)
-
-        class _SkipCtx:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True  # suppress
-
-        def _expander_beta_guard(label, *args, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            if (not _beta_enabled()) and any(tok in text for tok in ("(β", "β)", "베타", "beta", "Beta")):
-                return _SkipCtx()
-            return _orig_expander(label, *args, **kwargs)
-
-        if callable(_orig_expander):
-            _st_beta.expander = _expander_beta_guard
-            _st_beta._beta_gate_installed = True
-    except Exception:
-        pass
+# Expander protection installed once before rendering (P0 recovery).
 
 # Sidebar toggle (always visible)
 try:
@@ -3550,7 +4546,7 @@ def _beta_password_is_set() -> bool:
         import os
         if os.environ.get("BETA_PASSWORD"):
             return True
-        return bool(os.path.exists(_beta_pass_file()))
+        return False
     except Exception:
         return False
 
@@ -3559,24 +4555,18 @@ def _beta_password_ok() -> bool:
         import os, streamlit as st
         if not bool(st.session_state.get("_beta_enabled", False)):
             return False
-        # Once validated for session, reuse
-        if bool(st.session_state.get("_beta_pwd_ok", False)):
-            return True
         # Check env password first
         env_pw = os.environ.get("BETA_PASSWORD")
         if env_pw:
             want = _beta_hash(env_pw)
         else:
-            # read from file
-            try:
-                with open(_beta_pass_file(), "r", encoding="utf-8") as f:
-                    want = f.read().strip()
-            except Exception:
-                want = ""
+            want = ""
         typed = st.session_state.get("_beta_pwd_input") or ""
-        if want and _beta_hash(typed) == want:
+        import hmac
+        if want and hmac.compare_digest(_beta_hash(typed), want):
             st.session_state["_beta_pwd_ok"] = True
             return True
+        st.session_state["_beta_pwd_ok"] = False
         return False
     except Exception:
         return False
@@ -3596,57 +4586,11 @@ def _beta_password_sidebar():
                 else:
                     st.caption("❗ 비밀번호가 맞아야 베타 패널이 열립니다.")
             else:
-                st.caption("처음 사용 — 비밀번호를 설정해주세요.")
-                st.text_input("새 비밀번호", type="password", key="_beta_pwd_new1")
-                st.text_input("새 비밀번호 확인", type="password", key="_beta_pwd_new2")
-                if st.button("비밀번호 설정", use_container_width=True):
-                    p1 = st.session_state.get("_beta_pwd_new1") or ""
-                    p2 = st.session_state.get("_beta_pwd_new2") or ""
-                    if p1 and (p1 == p2):
-                        try:
-                            with open(_beta_pass_file(), "w", encoding="utf-8") as f:
-                                f.write(_beta_hash(p1))
-                            st.success("설정 완료! 이제 비밀번호로 열 수 있습니다.")
-                        except Exception as e:
-                            st.error("저장 실패: 파일 쓰기 권한을 확인해주세요.")
-                    else:
-                        st.error("두 비밀번호가 일치하지 않습니다.")
+                st.caption("서버 관리자가 BETA_PASSWORD를 설정해야 베타 패널을 열 수 있습니다.")
     except Exception:
         pass
 
-# Strengthen expander guard to require BOTH toggle and password
-try:
-    import streamlit as _st_beta2
-except Exception:
-    _st_beta2 = None
-
-if _st_beta2 is not None and getattr(_st_beta2, "_beta_gate_installed", False):
-    try:
-        _orig_expander2 = getattr(_st_beta2, "expander", None)
-
-        class _SkipCtx2:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True
-
-        def _expander_beta_guard2(label, *args, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            markers = ("(β", "β)", "베타", "beta", "Beta")
-            needs_beta = any(tok in text for tok in markers)
-            # if it's a beta-marked expander, require both toggle and password
-            if needs_beta and not (_st_beta2.session_state.get("_beta_enabled") and _beta_password_ok()):
-                return _SkipCtx2()
-            return _orig_expander2(label, *args, **kwargs)
-
-        if callable(_orig_expander2):
-            _st_beta2.expander = _expander_beta_guard2
-            _st_beta2._beta_gate_installed = True
-    except Exception:
-        pass
+# Password enforcement is handled by the unified early guard.
 
 # Render password UI (append-only)
 try:
@@ -3664,53 +4608,7 @@ _BETA_LABEL_DENYLIST = {
     "내보내기(소아 요약)",
 }
 
-try:
-    import streamlit as _st_beta3
-except Exception:
-    _st_beta3 = None
-
-if _st_beta3 is not None and hasattr(_st_beta3, "expander"):
-    try:
-        _orig_expander3 = _st_beta3.expander
-
-        class _SkipCtx3:
-            def __enter__(self):
-                raise RuntimeError("_beta_blocked")
-            def __exit__(self, exc_type, exc, tb):
-                return True
-
-        def _expander_beta_guard3(label, *args, **kwargs):
-            try:
-                text = str(label or "")
-            except Exception:
-                text = ""
-            markers = ("(β", "β)", "베타", "beta", "Beta")
-            is_marked = any(tok in text for tok in markers)
-            in_deny = text in _BETA_LABEL_DENYLIST
-            # Require both toggle and password if marked or denylisted
-            try:
-                import streamlit as st
-                need_protect = is_marked or in_deny
-                if need_protect:
-                    enabled = bool(st.session_state.get("_beta_enabled", False))
-                    # _beta_password_ok may not exist; guard call
-                    ok = False
-                    try:
-                        ok = globals().get("_beta_password_ok", lambda: False)()
-                    except Exception:
-                        ok = False
-                    if not (enabled and ok):
-                        return _SkipCtx3()
-            except Exception:
-                pass
-            return _orig_expander3(label, *args, **kwargs)
-
-        # Install only once
-        if not getattr(_st_beta3, "_beta_gate_denylist_installed", False):
-            _st_beta3.expander = _expander_beta_guard3
-            _st_beta3._beta_gate_denylist_installed = True
-    except Exception:
-        pass
+# Denylist enforcement is handled by the unified early guard.
 # === [/PATCH] ===
 
 
@@ -3754,3 +4652,6 @@ def _load_local_module2(mod_name: str, candidates):
             if m:
                 return m, used
     return None, None
+
+
+# P0-TEST-PATIENT-02: laboratory rendered before profile widgets.

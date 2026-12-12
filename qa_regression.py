@@ -567,11 +567,11 @@ class Regression(unittest.TestCase):
         out = action_priority(LABELS[3], raw)
         self.assertEqual(raw, before)
         self.assertEqual(out[1], raw[2])
-        self.assertEqual(set(out[1:]), set(raw))
+        self.assertEqual(set(out[1:]), set(raw[:5] + [raw[5].replace("LEVEL 3", "1등급")] + raw[6:]))
         self.assertEqual(out[-1], raw[-1])
         self.assertEqual(action_priority(LABELS[3], out), out)
         self.assertEqual(action_priority(LABELS[3], plain_reasons(out))[1], raw[2])
-        self.assertEqual(action_priority(LABELS[1], raw), raw)
+        self.assertEqual(action_priority(LABELS[1], raw), out)
         self.assertIn('자가 교정 금지', out)
 
     def test_location_action_phase3b(self):
@@ -583,7 +583,7 @@ class Regression(unittest.TestCase):
                 self.assertEqual(location_action(n, loc), location_action(LABELS[n], loc))
                 self.assertEqual(action_priority(n, [], loc, show_low=True), action_priority(LABELS[n], [], loc, show_low=True))
         self.assertIn('지금 바로 응급실', location_action(LABELS[2], outside))
-        self.assertIn('필요시 응급실', location_action(LABELS[1], outside))
+        self.assertIn('가까운 병·의원', location_action(LABELS[1], outside))
         self.assertIn('즉시 119', location_action(LABELS[3], outside))
         self.assertNotIn('119', location_action(LABELS[3], inside))
         self.assertIn('의료진', location_action(LABELS[2], inside))
@@ -593,10 +593,10 @@ class Regression(unittest.TestCase):
         for n in (1,2,3):
             for loc in (*LOCATION_OPTIONS, None):
                 out = action_priority(LABELS[n], raw, loc, show_low=True)
-                self.assertEqual(out[0], '최종 행동 지침: ' + location_action(LABELS[n], loc))
+                self.assertEqual(out[0], '최종 행동 지침: ' + location_action(LABELS[3], loc))
                 self.assertEqual(out, action_priority(LABELS[n], out, loc, show_low=True))
                 self.assertIn(raw[1], out)
-                self.assertIn(raw[2], out)
+                self.assertIn(raw[2].replace("LEVEL 3", "1등급"), out)
                 self.assertEqual(sum(r.startswith('최종 행동 지침:') for r in out), 1)
         old = action_priority(LABELS[3], raw, outside)
         self.assertIn('의료진을 호출', action_priority(LABELS[3], old, inside)[0])
@@ -639,7 +639,7 @@ class Regression(unittest.TestCase):
 
     def test_rc2_report_advisories(self):
         from clinical_integration import assess_patient, severity_of, plain_reasons
-        from safety_precision import action_priority, independent_reason, oncology_action_context
+        from safety_precision import action_priority, independent_reason, oncology_action_context, display_triage
         from types import SimpleNamespace
         state = dict(age_years=45, vital_sbp=140, vital_dbp=90, vital_spo2=97, vital_rr=23, vital_crt=2.5, vital_avpu='A', vital_oxygen='실내공기')
         def evaluate(labs, temp, state):
@@ -659,10 +659,10 @@ class Regression(unittest.TestCase):
             notes = independent_reason(['현재 독립 평가: LEVEL 3 (기존 잠금 적용 전)'],n)
             out = action_priority(n,plain_reasons(notes),show_low=True,oncology=False)
             self.assertEqual(sum(r.startswith('현재 독립 평가:') for r in out),1)
-            self.assertIn(f'현재 독립 평가: LEVEL {n} (기존 잠금 적용 전)',out)
+            self.assertIn(f'현재 독립 평가: {display_triage(n)} (기존 잠금 적용 전)',out)
         self.assertFalse(oncology_action_context(state,lambda k:k))
         self.assertTrue(oncology_action_context(dict(state,chemo_keys=['MTX']),lambda k:k))
-        self.assertIn('의료기관에 상담',action_priority(1,[],show_low=True,oncology=False)[0])
+        self.assertIn('가까운 병·의원에 상담',action_priority(1,[],show_low=True,oncology=False)[0])
         self.assertIn('치료팀에 상담',action_priority(1,[],show_low=True,oncology=True)[0])
 
     def test_rc3_unknown_age_vital_guard(self):
@@ -737,6 +737,107 @@ class Regression(unittest.TestCase):
                     low,why,_=run(sym)
                     self.assertEqual(severity_of(low),0)
                     self.assertEqual(severity_of(persistent_safety_lock(state,key,low,why,{},37.2,80,sym)[0]),3)
+
+    def test_rc8_runtime_and_exact_report(self):
+        import bloodmap_vital_p0 as v, clinical_integration as c
+        from types import SimpleNamespace
+        self.assertEqual(v.TRIAGE_RUNTIME_REVISION, "RC8")
+        self.assertEqual(c.TRIAGE_RUNTIME_REVISION, "RC8")
+        state={"guest#PIN:is_peds":False}
+        key=lambda k:"guest#PIN:"+k
+        for k,x in dict(sbp="120",dbp="70",rr="18",crt="1.5",spo2="99",avpu="A",oxygen="실내공기").items(): state[key("vital_"+k)]=x
+        level,notes,_=c.assess_patient({},37.2,80,{"pain_score":2},st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+        self.assertEqual(c.severity_of(level),0,notes)
+        self.assertFalse(any("수축기 혈압 상승" in n for n in notes))
+
+    def test_rc9_shared_final_display(self):
+        tree = ast.parse((ROOT / "app.py").read_text())
+        blocks = [n for n in ast.walk(tree) if isinstance(n, ast.For) and "최종 응급도 · 1등급이 가장 위급" in ast.unparse(n)]
+        self.assertEqual(len(blocks), 1)
+        src = ast.unparse(blocks[0])
+        self.assertIn("display_triage(level, reasons)", src)
+        self.assertIn("_home_final_slot", src)
+        self.assertIn("_vital_final_slot", src)
+        self.assertIn("in reasons", src)
+        self.assertIn("render_safety_lock_release(_route, _report_recheck)", src)
+        self.assertNotIn("emergency_level(", src)
+        self.assertNotIn("persistent_safety_lock(", src)
+
+    def test_rc16_lock_action_floor(self):
+        from safety_precision import action_priority, display_triage, LOCATION_OPTIONS
+        self.assertEqual([display_triage(n)[0] for n in range(4)], ['5','4','2','1'])
+        self.assertTrue(display_triage(1, ['병력·증상 통합: test']).startswith('3등급'))
+        for old, new in [(2,2),(3,1)]:
+            for loc in LOCATION_OPTIONS:
+                for n in range(4):
+                    out = action_priority(n, [f'Safety Lock: LEVEL {old} 응급 경보 유지'], loc, show_low=True)
+                    self.assertIn('즉시' if loc == LOCATION_OPTIONS[2] else ('즉시' if old == 3 or n == 3 else '지금 바로'), out[0])
+                    self.assertIn(f'Safety Lock: {new}등급 응급 경보 유지', out)
+                    self.assertEqual(out, action_priority(n, out, loc, show_low=True))
+
+    def test_weight_only_review(self):
+        from clinical_integration import assess_patient
+        from safety_precision import display_triage
+        from types import SimpleNamespace
+        for symptoms, grade in [({},3), ({"chest_pain":True},2), ({"confusion":True},1)]:
+            level, notes, _ = assess_patient({"CRP":11},38.6,80,symptoms,
+                st=SimpleNamespace(session_state={"age_years":35}), wkey=str,
+                get_weights=lambda:{"w_temp_ge_38_5":2,"w_crp_ge10":1.5})
+            self.assertTrue(display_triage(level,notes).startswith(f"{grade}등급"))
+
+    def test_rc10_cause_specific_lock(self):
+        from clinical_integration import assess_patient, persistent_safety_lock, release_persistent_safety_lock, severity_of
+        from types import SimpleNamespace
+        key=lambda k:k
+        def make():
+            return dict(is_peds=False,vital_sbp=120,vital_dbp=70,vital_rr=18,vital_spo2=85,vital_avpu='A',vital_oxygen='실내공기')
+        def run(state, labs=None):
+            sym={'pain_score':2}; labs=labs or {}
+            level, notes, _=assess_patient(labs,37.2,80,sym,st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+            final, notes=persistent_safety_lock(state,key,level,notes,labs,37.2,80,sym)
+            return severity_of(level),severity_of(final),notes
+        def release(state, confirmed=True):
+            return release_persistent_safety_lock(state,key,confirmed=confirmed,reason='clinician review')
+        name='persistent_safety_lock_v1'
+        state=make(); self.assertEqual(run(state)[:2],(3,3)); self.assertFalse(release(state))
+        state['vital_spo2']=99; self.assertEqual(run(state)[:2],(0,3)); self.assertTrue(state[name]['ready'])
+        self.assertFalse(release(state,False)); self.assertTrue(release(state)); self.assertEqual(run(state)[:2],(0,0))
+        self.assertEqual(state['persistent_safety_lock_audit_v1'][0]['episodes'][0]['vitals']['spo2'],85)
+        for change in ({'vital_spo2':None},{'vital_oxygen':'산소 공급 중'},{'vital_rr':None},{'is_peds':True}):
+            state=make(); run(state); state['vital_spo2']=99; state.update(change); run(state); self.assertFalse(release(state),change)
+        state=make(); state['vital_sbp']=50; state['vital_dbp']=30; state['vital_spo2']=99; run(state)
+        state['vital_sbp']=120; state['vital_dbp']=70; state['vital_spo2']=85; run(state)
+        state['vital_spo2']=99; _,_,notes=run(state)
+        history=next(n for n in notes if n.startswith('이전 평가 기록'))
+        self.assertIn('SpO₂ <90%',history); self.assertIn('수축기 혈압이 매우 낮습니다',history)
+        self.assertFalse(release(state)); self.assertFalse(state[name]['isolated_hypoxemia'])
+        state=make(); run(state,{'K':6.5}); state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+        state=make(); state[name]={'severity':3,'reasons':['legacy'],'required_labs':[]}; state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+
+    def test_rc102_missing_pain_exact_report(self):
+        from clinical_integration import assess_patient, persistent_safety_lock, release_persistent_safety_lock, severity_of
+        from types import SimpleNamespace
+        key=lambda k:k
+        name='persistent_safety_lock_v1'
+        def make():
+            return dict(is_peds=False,vital_sbp=120,vital_dbp=80,vital_rr=18,vital_spo2=85,vital_avpu='A',vital_oxygen='실내공기')
+        def run(state, sym=None):
+            sym={} if sym is None else sym
+            level, notes, _=assess_patient({},37.6,80,sym,st=SimpleNamespace(session_state=state),wkey=key,get_weights=lambda:{})
+            final, notes=persistent_safety_lock(state,key,level,notes,{},37.6,80,sym)
+            return severity_of(level),severity_of(final),notes
+        def release(state, confirmed=True, reason='clinician review'):
+            return release_persistent_safety_lock(state,key,confirmed=confirmed,reason=reason)
+        state=make(); self.assertEqual(run(state)[:2],(3,3)); self.assertTrue(state[name]['isolated_hypoxemia']); self.assertFalse(release(state))
+        state['vital_spo2']=99; self.assertEqual(run(state)[:2],(0,3)); self.assertTrue(state[name]['ready']); self.assertIn('통증 정도',state[name]['release_optional_missing'])
+        self.assertFalse(release(state,False)); self.assertFalse(release(state,reason='')); self.assertTrue(release(state)); self.assertEqual(run(state)[:2],(0,0))
+        self.assertIn('통증 정도',state['persistent_safety_lock_audit_v1'][0]['release_optional_missing'])
+        for bad in (-1,11,2.5,True,'bad',float('nan')):
+            state=make(); run(state); state['vital_spo2']=99; run(state,{'pain_score':bad}); self.assertFalse(release(state),bad)
+        for change in ({'vital_rr':None},{'vital_spo2':None},{'vital_oxygen':'산소 공급 중'},{'is_peds':True}):
+            state=make(); run(state); state['vital_spo2']=99; state.update(change); run(state); self.assertFalse(release(state),change)
+        state=make(); run(state,{'chest_pain':True}); state['vital_spo2']=99; run(state); self.assertFalse(release(state))
+        state=make(); run(state); state['vital_spo2']=99; run(state,{'pain_score':7}); self.assertFalse(release(state))
 
     def test_antipyretic(self):
         from antipyretic_guard import review,interval_end
