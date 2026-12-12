@@ -1,13 +1,13 @@
 {
   "release": "RC16",
   "sha256": {
-    "app.py": "d73ecdbf6fb379c1bfed03fac4dd2f006157aff3324a8fadff2cd57816d40df9",
-    "clinical_integration.py": "069bde3b4169b403414424534458b65b63279c9a62dace1cc61120027d75cad9",
+    "app.py": "d28543f61a628af9de6a79093265d334138bb43062472a2a88f36b4f36ea9aa4",
+    "clinical_integration.py": "7b1ec9c78ad8429925c964a78f56ec5663ebbe9a068404a1f417909752139b43",
     "special_tests.py": "43ffd5fcf8fa6d1e0ef23f41fdfac5f7653145f39be977a9af8e3d97c1c8260b",
     "emergency_engine.py": "45d09614af55dda7b89e655b4778ea26b3601effafe0a6d2ffe8b7ef94ea2670",
-    "bloodmap_vital_p0.py": "e36741f4083980a6c2768b99c231b859cf520a2ae606abefd235b939ab7c965f",
+    "bloodmap_vital_p0.py": "34dce236de3af5b181c928c2b5f9232c58e62ef964b3ee41cce4be37adb7a543",
     "renal_guard.py": "070906e7f4cb76a4909c0e5611e2d51086b568e21b1c2f336ca36976928f04c7",
-    "safety_precision.py": "c64ef22fc2e3e14bca49b6080a07b6c852369626b259febbafbbfebbf5075d8f",
+    "safety_precision.py": "84796dd1df1a353547f9ca008a06993e09f10d17690987a628005c8106aaa481",
     "patient_summary.py": "38fdd8f88843446cd403eba2a2be10d97752be5618d2bf8fe191df690435face",
     "lab_trend.py": "0bd2e78a6da1efaa15cb8daf360374df4a39bd120f4b62d27280494dcb503c9b",
     "data_integrity_guard.py": "4a6ad7cfb5199c8feed2baadb0cc23e2079a4590ea45e0655a124ebe5256b0ee"

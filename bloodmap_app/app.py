@@ -1197,24 +1197,24 @@ st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
 # Pain controls are rendered at the top of each tab, before other inputs.
 with t_home:
     _home_final_slot = st.container()
-    st.caption("환자 상태 평가 · Pain UI v4")
+    _render_pain_score(_pain_key)
+    with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
+        _render_pain_history()
+    st.caption("환자 상태 평가")
     from safety_precision import LOCATION_OPTIONS
     st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
     _render_clinical_history()
     _render_shared_symptoms("home")
-    _render_pain_score(_pain_key)
-    with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
-        _render_pain_history()
 
 with t_vitals:
     _vital_final_slot = st.container()
     st.subheader("활력징후")
     st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
-    _render_clinical_history("vitals")
-    _render_shared_symptoms("vitals")
     _render_pain_score(_pain_mirror_key)
     with st.expander("통증 상세 문진", expanded=False):
         _render_pain_history("vitals")
+    _render_clinical_history("vitals")
+    _render_shared_symptoms("vitals")
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -3525,12 +3525,12 @@ with t_report:
     _shared_actions = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, oncology=oncology_action_context(st.session_state, wkey))
     for _slot, _route in ((_home_final_slot, "home"), (_vital_final_slot, "vitals")):
         with _slot:
-            st.markdown("### 최종 응급도 (보고서·QR 동일)")
+            st.markdown("### 최종 응급도 · 1등급이 가장 위급")
             (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
             for _reason in _shared_actions:
                 if _reason.startswith("최종 행동 지침:"):
                     st.write(_reason)
-            st.caption("미측정·미확인 항목은 정상으로 판단하지 않습니다.")
+            st.caption("검증 중인 참고용 분류입니다. 미측정·미확인 항목은 정상으로 판단하지 않습니다.")
             if any(r.startswith("Safety Lock:") for r in reasons):
                 st.caption("이전 응급 경보가 유지됩니다. 의료진 재평가가 필요합니다.")
             with st.expander("의료진용 판정 근거 및 응급 경보 관리", expanded=False):
@@ -3788,7 +3788,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC16 (5단계 표시 · 기존 임상 안전 기준 유지)_")
+        lines.append("_보고서 빌드: RC16 (참고용 분류 · 1등급이 가장 위급 · 임상 검증 전)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")

@@ -46,12 +46,10 @@ class UIRegression(unittest.TestCase):
         # Independent vital assessment emits this exact label family.
         labels = [str(e.value) for kind in ('info','warning','error')
                   for e in getattr(self.at, kind)]
-        expected = {0:'LEVEL 0 — 특이 경보 없음/평가 제한',
-                    1:'LEVEL 1 — 주의 및 재평가',
-                    2:'LEVEL 2 — 응급',3:'LEVEL 3 — 중환자 고위험'}[level]
-        self.assertTrue(any(expected in x for x in labels), str(labels))
-        if level == 0:
-            self.assertFalse(any('LEVEL 3' in x or 'LEVEL 2' in x for x in labels), str(labels))
+        expected = '활력징후·증상 단독 평가 · ' + {0:'5등급',1:'4등급',2:'2등급',3:'1등급'}[level]
+        matches = [x for x in labels if x.startswith('활력징후·증상 단독 평가 · ')]
+        self.assertEqual(len(matches), 1)
+        self.assertTrue(matches[0].startswith(expected), matches)
 
     def report(self):
         reports = [str(e.value) for e in self.at.get('code')
@@ -61,11 +59,11 @@ class UIRegression(unittest.TestCase):
 
     def assert_limited_report(self):
         report = self.report()
-        self.assertRegex(report, r'(?m)^- 판정: [^\n]*LEVEL 1 — 평가 제한 / 안전 보장 아님$')
+        self.assertRegex(report, r'(?m)^- 판정: [^\n]*5등급 — 평가 제한 / 안전 보장 아님$')
         for reason in ('eGFR 산출 보류', 'AKI 미평가/평가 제한',
                        'ISTH DIC 점수 미평가/평가 제한'):
             self.assertIn(reason, report)
-        self.assertNotRegex(report, r'(?m)^- 판정: [^\n]*LEVEL [2345]')
+        self.assertNotRegex(report, r'(?m)^- 판정: [^\n]*[1234]등급')
 
     def test_all_drugs_and_diagnosis_change(self):
         self.select('onco_group_manual_v1', '혈액암')
@@ -89,7 +87,7 @@ class UIRegression(unittest.TestCase):
         self.adult(spo2=85)
         report = self.report()
         body, qr = report.split('병원 전달용 텍스트', 1)
-        self.assertIn('LEVEL 5', body)
+        self.assertIn('1등급', body)
         self.assertIn('119', body)
         self.assertIn('### 평가 제한 사항', body)
         self.assertEqual(body.count('현재 독립 평가:'), 1)
@@ -108,20 +106,20 @@ class UIRegression(unittest.TestCase):
             self.assert_limited_report()
         self.adult(sbp=140, dbp=89)
         self.independent_level(1)
-        self.assertRegex(self.report(), r'(?m)^- 판정: LEVEL 2 — 주의 및 재평가$')
+        self.assertRegex(self.report(), r'(?m)^- 판정: 4등급 — 주의 및 재평가$')
 
     def test_hypoxemia_and_recovery(self):
         self.adult(spo2=85)
         self.independent_level(3)
         report = self.report()
-        self.assertRegex(report, r'(?m)^- 판정: LEVEL 5 — 즉각 응급 평가$')
+        self.assertRegex(report, r'(?m)^- 판정: 1등급 — 즉각 응급 평가$')
         self.assertIn('119', report)
         self.text('vital_spo2', 98)
         self.run_app()
-        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 5')
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*1등급')
         self.select('sym_pain_score', 0)
         self.run_app()
-        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 5')
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*1등급')
         self.assertTrue(any('Safety Lock' in str(e.value) for e in self.at.error))
 
     def test_rc16_level3_history_review(self):
@@ -131,9 +129,9 @@ class UIRegression(unittest.TestCase):
         self.select('pain_history_worse', '호흡·기침')
         self.run_app()
         report = self.report()
-        self.assertRegex(report, r'(?m)^- 판정: LEVEL 3 — 신속 평가$')
+        self.assertRegex(report, r'(?m)^- 판정: 3등급 — 신속 평가$')
         self.assertIn('병력·증상 통합:', report)
-        self.assertIn('응급도:LEVEL 3 — 신속 평가', report.split('병원 전달용 텍스트', 1)[1])
+        self.assertIn('응급도:3등급 — 신속 평가', report.split('병원 전달용 텍스트', 1)[1])
 
     def test_recent_fever_fn(self):
         self.adult()
@@ -141,7 +139,7 @@ class UIRegression(unittest.TestCase):
         self.widget('checkbox','vital_fever_history').set_value(True)
         self.run_app()
         report = self.report()
-        self.assertRegex(report, r'(?m)^- 판정: LEVEL 4 — 응급 평가$')
+        self.assertRegex(report, r'(?m)^- 판정: 2등급 — 응급 평가$')
         self.assertIn('발열성 호중구감소증', report)
         self.assertIn('최근 24시간', report)
 
@@ -194,7 +192,7 @@ class UIRegression(unittest.TestCase):
         self.pct_widget().set_value('12.5')
         self.run_app()
         a = self.report()
-        self.assertRegex(a, r'(?m)^- 판정: [^\n]*LEVEL 5')
+        self.assertRegex(a, r'(?m)^- 판정: [^\n]*1등급')
         self.assertRegex(a, r'(?m)^- ANC \(절대호중구\): 50(?:\.0)? ')
         self.assertRegex(a, r'(?im)(?:Procalcitonin|PCT|프로칼시토닌)[^\n]*12\.5')
         self.switch_profile('QA_ISO_B#7312')
@@ -227,12 +225,12 @@ class UIRegression(unittest.TestCase):
             self.select('sym_pain_score', score)
             self.run_app()
             report = self.report()
-            self.assertRegex(report, rf'(?m)^- 판정: [^\n]*LEVEL {level} —')
+            self.assertRegex(report, rf'(?m)^- 판정: [^\n]*{6-level}등급 —')
             self.assertIn(f'- 통증 정도: {score}/10점', report)
             self.assertIn(f'통증 정도: {score}/10점', report.split('병원 전달용 텍스트', 1)[1])
         self.text('vital_spo2', 85)
         self.run_app()
-        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 5 —')
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*1등급 —')
 
     def test_pain_profile_isolation(self):
         self.switch_profile('QA_PAIN_A#7321')
@@ -263,7 +261,7 @@ class UIRegression(unittest.TestCase):
         self.select('sym_pain_score_vitals', None)
         self.run_app()
         self.assertIsNone(self.widget('selectbox', 'sym_pain_score').value)
-        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 4')
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*2등급')
 
     def test_pain_history_report_and_isolation(self):
         self.switch_profile('QA_HISTORY_A#7331')
@@ -278,7 +276,7 @@ class UIRegression(unittest.TestCase):
             self.assertIn(value, report.split('병원 전달용 텍스트', 1)[1])
         self.text('vital_spo2', 85)
         self.run_app()
-        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*LEVEL 5 —')
+        self.assertRegex(self.report(), r'(?m)^- 판정: [^\n]*1등급 —')
         self.switch_profile('QA_HISTORY_B#7332')
         self.assertIsNone(self.widget('selectbox', 'pain_history_onset').value)
         self.assertNotIn('통증 상세:', self.report())
