@@ -163,7 +163,7 @@ class Regression(unittest.TestCase):
         self.assertIn('150 ~ 400', reference_caption('fib'))
         self.assertIn('고정 범위 미설정', reference_caption('troponin'))
         tree = ast.parse((ROOT / 'app.py').read_text())
-        wanted = {'LAB_REF_ADULT','LAB_REF_PEDS','LAB_UNITS','LAB_DISPLAY_EXTRA','lab_ref','lab_reference_caption','lab_display_status'}
+        wanted = {'LAB_REF_ADULT','LAB_REF_PEDS','LAB_UNITS','LAB_DISPLAY_EXTRA','lab_ref','lab_display_range','lab_reference_caption','lab_display_status'}
         nodes = [n for n in tree.body if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in wanted for t in n.targets)) or (isinstance(n, ast.FunctionDef) and n.name in wanted)]
         env = {}
         exec(compile(ast.Module(body=nodes,type_ignores=[]),'reference-only','exec'),env)
@@ -178,9 +178,15 @@ class Regression(unittest.TestCase):
         status=env['lab_display_status']
         for k in env['LAB_UNITS']:
             self.assertTrue(status(k,1,False,35),k)
-        for k,v,expected in [('K',4.6,'범위 내'),('K',5.5,'높음'),('HCO3',5,'낮음'),('LDH',6,'낮을 가능성'),('UA',5,'보류'),('Na',134,'낮음'),('Hb',16,'범위 내')]:
+        for k,v,expected in [('K',4.6,'범위 내'),('K',5.5,'높음'),('HCO3',5,'낮음'),('LDH',6,'낮음'),('UA',5,'보류'),('Na',134,'낮음'),('Hb',16,'범위 내')]:
             self.assertIn(expected,status(k,v,False,35))
         self.assertIn('보류',status('K',4.6,True,.1))
+        self.assertIn('범위 내',status('UA',7,False,35,'남성'))
+        self.assertIn('높음',status('UA',7,False,35,'여성'))
+        self.assertIn('낮음',status('UA',2,True,8,'여성'))
+        self.assertIn('범위 내',status('LDH',230,True,17))
+        self.assertIn('높음',status('LDH',230,False,18))
+        self.assertIn('보류',status('LDH',230,True,18))
         self.assertIn('보류',status('K',float('nan'),False,35))
         from special_tests import interpret
         state={'key':'A','A:stx_v2_coag_enabled':True,'A:stx_v2_fib':'80'}
