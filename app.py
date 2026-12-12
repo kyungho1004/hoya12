@@ -670,7 +670,7 @@ def render_safety_lock_release(route, recheck=None):
     st.error(f"🔒 Safety Lock — {display_triage(record['severity'])} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
     with st.expander("Safety Lock 재평가 및 해제", expanded=True):
-        if route == "home":
+        if route in ("home", "pain", "peds"):
             st.info("최종 통합 평가가 완료되는 활력징후 또는 보고서 탭에서 재평가 및 해제하세요.")
             return
         if not _bloodmap_admin_authenticated():
@@ -1064,16 +1064,16 @@ def build_peds_notes(
     return "\n".join(lines)
 
 # ---------- Tabs ----------
-tab_labels = ["🏠 홈", "👶 소아 증상", "🩺 활력징후", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
+tab_labels = ["🏠 홈", "🩺 활력징후", "📋 통증 양상", "👶 소아 증상", "🧬 암 선택", "💊 항암제(진단 기반)", "🧪 피수치 입력", "🔬 특수검사", "📄 보고서", "📊 기록/그래프"]
 # [PATCH] Native tab state, where supported; never force navigation from hidden tabs.
 import inspect as _tab_inspect
 _tab_params = _tab_inspect.signature(st.tabs).parameters
 _tab_kwargs = {}
 if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
-t_home, t_peds, t_vitals, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
+t_home, t_vitals, t_pain, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
 
-# [PATCH] Two patient-scoped controls, one canonical clinical pain value.
+# Single patient-scoped pain score shared by all assessments.
 def _sync_pain_score(source):
     st.session_state[wkey("sym_pain_score")] = st.session_state.get(source)
 
@@ -1189,32 +1189,26 @@ def _shared_checkbox(name, label, route):
         st.session_state[key] = bool(st.session_state.get(canonical, False))
     return st.checkbox(label, key=key, on_change=_sync_mirrored_field if route != "home" else None, args=(key, canonical) if route != "home" else None)
 
-# Synchronize before either widget is instantiated on this rerun.
-_pain_key = wkey("sym_pain_score")
-_pain_mirror_key = wkey("sym_pain_score_vitals")
-st.session_state[_pain_mirror_key] = st.session_state.get(_pain_key)
-
-# Pain controls are rendered at the top of each tab, before other inputs.
 with t_home:
     _home_final_slot = st.container()
-    _render_pain_score(_pain_key)
-    with st.expander("통증 상세 문진 — 발생 시점·지속시간·위치 등", expanded=False):
-        _render_pain_history()
-    st.caption("환자 상태 평가")
+    st.caption("위 탭에서 활력징후, 통증 양상, 소아 증상을 입력하세요. 입력한 내용은 함께 평가됩니다.")
     from safety_precision import LOCATION_OPTIONS
     st.selectbox("현재 환자 위치 (선택사항)", LOCATION_OPTIONS, key=wkey("patient_location_v1"), help="응급 행동 안내에만 사용하며 응급도에는 영향을 주지 않습니다.")
+
+with t_pain:
+    _pain_alert = st.container()
+    st.subheader("통증 양상")
+    _render_pain_score(wkey("sym_pain_score"))
+    _pain_final_slot = st.container()
+    _render_pain_history()
+    st.subheader("위험 증상과 병력")
     _render_clinical_history()
     _render_shared_symptoms("home")
 
 with t_vitals:
-    _vital_final_slot = st.container()
+    _vital_alert = st.container()
     st.subheader("활력징후")
-    st.caption("측정한 값만 입력하세요. 모르는 값은 빈칸으로 두세요. 심한 호흡곤란이나 의식 저하가 있으면 입력보다 병원 밖에서는 119 신고, 병원 안에서는 의료진 호출이 우선입니다.")
-    _render_pain_score(_pain_mirror_key)
-    with st.expander("통증 상세 문진", expanded=False):
-        _render_pain_history("vitals")
-    _render_clinical_history("vitals")
-    _render_shared_symptoms("vitals")
+    st.caption("측정한 값만 입력하세요. 심한 호흡곤란이나 의식 저하가 있으면 병원 밖에서는 즉시 119에 신고하고 병원 안에서는 의료진을 호출하세요.")
     _vital_top = st.columns(2)
     with _vital_top[0]:
         temp = st.text_input("현재 체온(℃)", value=st.session_state.get(wkey("cur_temp"), ""), key=wkey("cur_temp"), placeholder="예: 36.8", help="체온계에 표시된 섭씨 온도를 입력하세요.")
@@ -1222,9 +1216,13 @@ with t_vitals:
         hr = st.text_input("심박수 (회/분)", value=st.session_state.get(wkey("cur_hr"), ""), key=wkey("cur_hr"), placeholder="예: 80", help="혈압계 또는 산소포화도 측정기의 맥박 숫자(PR)를 입력하거나, 안정 상태에서 1분간 맥박을 세세요.")
 
     from antipyretic_guard import temperature_guidance
-    st.caption(temperature_guidance(temp))
     from bloodmap_vital_p0 import render_vitals
     render_vitals(st,wkey)
+    st.caption(temperature_guidance(temp))
+    _vital_final_slot = st.container()
+    with st.expander("위험 증상과 병력 확인 · 통증 양상 탭과 연동"):
+        _render_clinical_history("vitals")
+        _render_shared_symptoms("vitals")
     from bloodmap_vital_p0 import render_independent_triage
     with st.expander("의료진용 활력징후 단독 평가 (최종 판정 아님)", expanded=False):
         render_independent_triage(st, wkey, confirmed_age(st.session_state, wkey), hr, temp)
@@ -2474,6 +2472,7 @@ _block_spurious_home()
 
 # PEDS
 with t_peds:
+    _peds_alert = st.container()
     st.subheader("소아 증상 평가 + 보호자 설명 + 해열제 안내")
     render_peds_nav_md()
     c1, c2, c3, c4, c5 = st.columns(5)
@@ -2736,6 +2735,7 @@ with t_peds:
 
     notes = risk_text + "\n" + "\n".join(label + ": " + pediatric_observation_status(st.session_state, wkey, k) for k, label, _ in PED_OBSERVATIONS) + "\n" + notes
     st.session_state["peds_notes"] = notes
+    _peds_final_slot = st.container()
     with st.expander(f"{risk_badge} 소아 증상 요약(보고서용 저장됨)", expanded=False):
         st.text_area("요약 내용", value=notes, height=160, key=wkey("peds_notes_preview"))
 
@@ -3520,10 +3520,14 @@ with t_report:
             _diag_lines.extend(f"{k}: {v}" for k, v in (_report_trace or {}).items())
             with st.expander('P0-K-HIGH-DIAG03 — 관리자 진단', expanded=True):
                 st.code("\n".join(_diag_lines))
-    # RC13: one final integrated result, shared by both patient entry routes.
+    # RC13: one final integrated result, shared by all patient entry routes.
     from safety_precision import pain_action_context, action_priority, oncology_action_context
     _shared_actions = action_priority(level, reasons, st.session_state.get(wkey("patient_location_v1")), show_low=True, pain=pain_action_context(st.session_state, wkey), oncology=oncology_action_context(st.session_state, wkey))
-    for _slot, _route in ((_home_final_slot, "home"), (_vital_final_slot, "vitals")):
+    _urgent = severity_of(level) >= 2
+    for _slot, _route in ((_home_final_slot, "home"),
+                          (_vital_alert if _urgent else _vital_final_slot, "vitals"),
+                          (_pain_alert if _urgent else _pain_final_slot, "pain"),
+                          (_peds_alert if _urgent else _peds_final_slot, "peds")):
         with _slot:
             st.markdown("### 최종 응급도 · 1등급이 가장 위급")
             (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
@@ -3738,7 +3742,7 @@ with t_report:
         colp1, colp2 = st.columns(2)
         with colp1:
             sec_profile = st.checkbox("프로필/활력/모드", True if use_dflt else False, key=wkey("sec_profile"))
-            sec_symptom = st.checkbox("증상 체크(홈) — (보고서에서 제외됨)", False, key=wkey("sec_symptom"))
+            sec_symptom = st.checkbox("증상 체크 — (보고서에서 제외됨)", False, key=wkey("sec_symptom"))
             sec_symptom = False
             st.caption("응급도 안전 요약은 보고서 및 QR에 항상 포함됩니다.")
             sec_emerg = st.checkbox("응급도 상세 기여도/가중치 (미지원)", False, key=wkey("sec_emerg"), disabled=True)
@@ -3799,7 +3803,7 @@ with t_report:
         lines.append("---")
         lines.append("")
 
-        # (제외됨) 증상 체크(홈) 섹션은 보고서에서 제거되었습니다.
+        # (제외됨) 증상 체크 섹션은 보고서에서 제거되었습니다.
         # P0: mandatory safety summary, independent of optional report sections.
         lines.append("## 응급도 평가 (안전 요약)")
         lines.append(f"- 판정: {display_triage(level, reasons)}")
@@ -4385,6 +4389,7 @@ _label_by_route = {
     "home": "🏠 홈",
     "peds": "👶 소아 증상",
     "vitals": "🩺 활력징후",
+    "pain": "📋 통증 양상",
     "dx": "🧬 암 선택",
     "chemo": "💊 항암제(진단 기반)",
     "labs": "🧪 피수치 입력",
