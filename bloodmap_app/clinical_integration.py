@@ -274,6 +274,19 @@ def home_symptom_screen(labs, symptoms, temp=None, oncology=None):
     return level, notes
 
 
+IMMUNE_CONTEXT = "항암치료 중 또는 면역력이 떨어진 상태"
+IMMUNE_CONFLICT = "면역저하·항암치료 응답이 서로 다릅니다. 안전을 위해 ‘있음’을 반영했습니다. 홈, 통증 및 증상, 소아 증상의 응답을 확인하세요."
+
+def immune_history(state, wkey):
+    """Patient-scoped affirmative evidence wins. An unchecked home option is unknown."""
+    pain = state.get(wkey("hx_immune"))
+    child = state.get(wkey("p_triage_oncology"))
+    home = state.get(wkey("public_risk_context")) or ()
+    yes = pain == "있음" or child == "예" or IMMUNE_CONTEXT in home
+    no = pain == "없음" or child == "아니오"
+    return (True if yes else False if no else None), bool(yes and no)
+
+
 def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     severity = severity_of(level)
     reasons = list(reasons)
@@ -327,7 +340,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         nonlocal severity
         severity = max(severity, n)
         reasons.extend(messages)
-    raise_to(*run("홈 추가 증상", lambda: home_symptom_screen(labs, symptoms, temp, {"예":True,"아니오":False}.get(st.session_state.get(wkey("p_triage_oncology")))), (0, [])))
+    raise_to(*run("홈 추가 증상", lambda: home_symptom_screen(labs, symptoms, temp, immune_history(st.session_state, wkey)[0]), (0, [])))
     raise_to(*neutropenia_risk_screen(labs))
     plt_severity, plt_notes = run('혈소판 위험 선별', lambda: platelet_risk_screen(labs, st.session_state.get(wkey('PLT')), st.session_state.get(wkey('plt_input_unit_v1'))), (0, []))
     raise_to(plt_severity, plt_notes)
@@ -335,9 +348,9 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
         reasons = [r for r in reasons if r != '혈소판 <20k']
     def hard():
         from emergency_engine import assess
-        return assess(labs, temp, symptoms, {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
+        return assess(labs, temp, symptoms, immune_history(st.session_state, wkey)[0])
     flags = run('증상/FN', hard, [])
-    fn, fever_notes = fever_context(labs, temp, st.session_state.get(wkey('vital_fever_history')), {'예':True,'아니오':False}.get(st.session_state.get(wkey('p_triage_oncology'))))
+    fn, fever_notes = fever_context(labs, temp, st.session_state.get(wkey('vital_fever_history')), immune_history(st.session_state, wkey)[0])
     if fever_notes: raise_to(2, ['Hard Stop: '+f for f in fever_notes])
     if flags: raise_to(2, ['Hard Stop: '+f for f in flags])
     def special():
@@ -516,6 +529,7 @@ HISTORY_FIELDS = (
 def history_screen(state, wkey, symptoms, pain, temp, *, adult_review=False):
     from emergency_engine import number
     h = {k: state.get(wkey('hx_'+k)) for k,_,_ in HISTORY_FIELDS}
+    h['immune'] = {True:'있음', False:'없음', None:None}[immune_history(state, wkey)[0]]
     yes = lambda k: h.get(k) == '있음'
     n, notes = 0, []
     def add(level, message):
@@ -656,6 +670,8 @@ def pediatric_report_summary(state, wkey):
     parts = []
     for key, label in (('p_nasal','콧물'),('p_cough','기침'),('p_stool','설사'),('p_fever','발열'),('p_eye','눈꼽/결막'),('p_constipation','변비'),('p_sputum','가래'),('p_wheeze','쌕쌕거림'),('p_duration','지속일수'),('p_max_temp','최고 체온(℃)'),('p_triage_oncology','항암/면역저하')):
         value = get(key)
+        if key == "p_triage_oncology":
+            value = {True:"예",False:"아니오",None:None}[immune_history(state, wkey)[0]]
         if value not in (None, '', '없음', '선택 안 함', '모름/미확인'):
             parts.append(f'{label}:{value}')
     for key,label in (('p_oliguria','소변량 급감'),('p_pvomit','지속 구토'),('p_petechiae','점상출혈'),('p_abd_pain','복통'),('p_ear_pain','귀 통증'),('p_rash','발진'),('p_hives','두드러기/알레르기'),('p_migraine','편두통 의심 증상'),('p_hfmd','수족구 의심 증상'),('p_red_seizure','경련/의식저하'),('p_red_blood','혈변/검은변'),('p_red_night','야간 악화'),('p_red_dehyd','탈수 의심')):
@@ -681,7 +697,7 @@ def pediatric_observation_screen(state, wkey, labs, temp):
     temps = [number(x) for x in (temp, get('p_max_temp'))]
     peak = max((x for x in temps if x is not None and 20 <= x <= 45), default=None)
     badge, _, reasons = assess_pediatric(fever=fever, max_temp=peak, anc=labs.get('ANC'), age_years=age,
-        oncology={'예':True,'아니오':False}.get(get('p_triage_oncology')),
+        oncology=immune_history(state, wkey)[0],
         **{name: get(key, False) is True for name,key in (
             ('persistent_vomit','p_pvomit'),('oliguria','p_oliguria'),('petechiae','p_petechiae'),
             ('red_seizure','p_red_seizure'),('red_bloodstool','p_red_blood'),('red_night','p_red_night'),
@@ -711,10 +727,11 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
         if location == '복부': symptoms['abdominal_pain'] = True
         if location == '머리' and start == '갑자기' and score >= 7:
             symptoms['thunderclap'] = True
-    oncology = {'예': True, '아니오': False}.get(state.get(wkey('p_triage_oncology')))
+    oncology, conflict = immune_history(state, wkey)
     flags = assess(labs, temp, symptoms, oncology)
     _, fever_notes = fever_context(labs, temp, state.get(wkey('vital_fever_history')), oncology)
     n, notes = home_symptom_screen(labs, symptoms, temp, oncology)
+    if conflict: notes.append(IMMUNE_CONFLICT)
     if flags or fever_notes:
         n = max(n, 2)
         notes.extend('Hard Stop: '+x for x in flags + fever_notes)
@@ -890,7 +907,7 @@ def _lock_input_digest(state, wkey):
     import hashlib, json
     prefix = wkey("")
     global_keys = {"key", "onco_group", "onco_disease", "chemo_keys"}
-    clinical_prefixes = ("hx_", "vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
+    clinical_prefixes = ("public_risk_context", "hx_", "vital_", "sym_", "pain_", "p1_", "p_obs_", "p_triage_", "age_", "stx_", "cur_", "lab_", "labs_", "is_peds", "patient_location", "plt_", "crp_", "Ca_", "iCa_")
     lab_names = {"K","Na","Ca","iCa","Mg","P","Cl","HCO3","ANC","Hb","PLT","Glu","WBC","CRP","Cr","BUN","AST","ALT","T.B","T.P","Alb","UA","LDH"}
     values = {}
     for k in state.keys():

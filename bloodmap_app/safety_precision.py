@@ -177,7 +177,8 @@ def calcium_held_text(raw, unit, analyte):
 
 def oncology_action_context(state, wkey):
     # Wording only; absent diagnosis does not establish absence of cancer.
-    return bool(state.get("chemo_keys") or state.get("onco_disease") or state.get(wkey("p_triage_oncology")) == "예")
+    from clinical_integration import immune_history
+    return bool(state.get("chemo_keys") or state.get("onco_disease") or immune_history(state,wkey)[0])
 
 
 def independent_reason(reasons, current):
