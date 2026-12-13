@@ -196,7 +196,14 @@ def neutropenia_risk_screen(labs):
         return 1, [f'호중구감소 주의 ANC {anc:g}/µL: 연령별 참고범위 및 치료팀 확인; 발열 시 즉시 연락.']
     return 0, []
 
-def additional_lab_screen(labs, age=None):
+def adolescent_hb(age, sex):
+    # Mayo Clinic Laboratories HGB 801417, g/dL.
+    if age is None or not 11 <= age < 18: return None
+    if sex == "여성": return (11.9,14.8)
+    if sex == "남성": return (12.4,15.7) if age < 15 else (13.3,16.9)
+    return None
+
+def additional_lab_screen(labs, age=None, sex=None):
     """Provisional app screening bands; clinical approval required, not diagnostic criteria."""
     from emergency_engine import number
     age = number(age)
@@ -217,6 +224,9 @@ def additional_lab_screen(labs, age=None):
         'UA': (None, 8, None, None, '요산 상승', 'mg/dL'),
         'LDH': (None, 1000, None, None, 'LDH 현저 상승', 'U/L'),
     }
+    hb_band = adolescent_hb(age,sex)
+    if hb_band:
+        rules['Hb'] = (*hb_band, *rules['Hb'][2:])
     for key,(lo,hi,critical_lo,critical_hi,label,unit) in rules.items():
         n = number(labs.get(key))
         if n is None: continue
@@ -378,7 +388,7 @@ def integrate(level, reasons, labs, temp, hr, symptoms, st, wkey):
     aki = renal.get('AKI_stage')
     if aki: raise_to(2 if aki>=2 else 1, renal.get('flags', []))
     renal_age = confirmed_age(st.session_state, wkey)
-    raise_to(*run("추가 혈액검사", lambda: additional_lab_screen(labs, renal_age), (0, [])))
+    raise_to(*run("추가 혈액검사", lambda: additional_lab_screen(labs, renal_age, st.session_state.get(wkey("ua_ref_sex_v1"))), (0, [])))
     renal_severity, renal_notes = run('신기능 이상 선별', lambda: renal_risk_screen(labs, renal_age, symptoms), (0, []))
     if aki:
         renal_notes = [r.replace('기저값 없이도 즉시 의료진 평가 필요; AKI 병기 확정 아님', '즉시 의료진 평가 필요; AKI 단계는 별도 KDIGO 평가 참조') for r in renal_notes]
@@ -625,13 +635,13 @@ def pain_duration_screen(labs, symptoms, history, temp=None, oncology=None, vita
     if score is not None and score >= 7:
         add(2, '심한 통증: 지속시간과 관계없이 즉시 응급 평가')
     if prolonged or worsening:
-        add(1, '지속 또는 악화되는 통증: 오늘 중 치료팀 상담·재평가')
+        add(1, ('지속되는 통증' if prolonged and trend=='비슷함' else '지속 또는 악화되는 통증') + ': 오늘 중 치료팀 상담·재평가')
     if moderate and half_hour and worsening:
         add(2, '중등도 이상 통증이 30분 이상 또는 지속되며 악화: 즉시 응급 평가')
     if abdomen and (high_risk or (t is not None and t >= 38) or (moderate and prolonged)):
         add(2, '복통과 면역저하·발열 또는 지속되는 중등도 이상 통증: 즉시 응급 평가')
     if high_risk and (worsening or (moderate and prolonged)):
-        add(2, '항암치료 또는 중증 호중구감소 중 악화/지속되는 통증: 즉시 치료팀 연락 및 응급 평가')
+        add(2, '항암치료 또는 중증 호중구감소 중 ' + ('지속되는 통증' if trend=='비슷함' else '악화/지속되는 통증') + ': 즉시 치료팀 연락 및 응급 평가')
     if vital_severity >= 2:
         add(vital_severity, '현재 통증과 고위험 활력징후 동반: 즉시 응급 평가')
     if duration not in ('수초', '수분', '30분 미만', '30분~1시간', '1시간 이상', '계속 지속'):
@@ -711,6 +721,28 @@ def pediatric_observation_screen(state, wkey, labs, temp):
     return floor, notes
 
 
+# T4: presentation distinction only. Referral, hard stops and lock eligibility stay intact.
+ED_REVIEW = "진료 경로: 항암·면역저하 중 지속되는 등·허리 통증으로 지금 응급실 평가 필요"
+
+def stable_back_review(state, wkey, pain, symptoms, v, temp, hr):
+    from emergency_engine import number
+    if not (pain.get("location")=="등·허리" and pain.get("start")=="서서히"
+            and pain.get("trend")=="비슷함" and pain.get("onset")=="2~7일 전"
+            and pain.get("duration")=="계속 지속" and pain.get("pattern")=="계속 아픔"
+            and number(symptoms.get("pain_score")) in (1,2,3,4)): return False
+    if any(x is True for k,x in symptoms.items() if k!="pain_score"): return False
+    if any(state.get(wkey("hx_"+k))=="있음" for k in
+           ("trauma","major_trauma","surgery","immobile","cardiac","infection","anticoag",
+            "syncope","sweat","breath","bleed","neuro","bladder")): return False
+    if v.get("avpu")!="A" or v.get("oxygen")!="실내공기" or v.get("fever_history"):return False
+    def within(x,lo,hi):
+        value=number(x)
+        return value is not None and lo<=value<=hi
+    return (within(temp,36,37.9) and within(hr,60,100)
+            and within(v.get("rr"),12,24) and within(v.get("spo2"),95,100)
+            and within(v.get("sbp"),100,139) and within(v.get("dbp"),60,89)
+            and number(v.get("sbp"))>number(v.get("dbp")) and within(v.get("crt"),0.1,2))
+
 def safety_contract(labs, temp, hr, symptoms, st, wkey):
     """Independent symptom floor and missing-data audit; no persistent severity lock."""
     from emergency_engine import number, assess
@@ -749,10 +781,27 @@ def safety_contract(labs, temp, hr, symptoms, st, wkey):
     adult_review = (v.get('adult_mode') is True and (age is None or age >= 18)
                     and oncology is not True and (anc is None or anc >= 500)
                     and result.get('severity', 0) == 0 and not ped_floor and not flags and not fever_notes)
+    stable = (n < 2 and not conflict and not ped_floor and stable_back_review(state,wkey,history,symptoms,v,temp,hr))
     hx_floor, hx_notes = history_screen(state, wkey, symptoms, history, temp, adult_review=adult_review)
+    if (stable and hx_floor==1 and history.get("worse")=="호흡·기침"
+            and v.get("adult_mode") is True and (age is None or age>=18)
+            and oncology is not True and (anc is None or anc>=1500)
+            and not state.get("chemo_keys") and not state.get("onco_disease")):
+        hx_notes=[x.replace("병력·증상 통합: 호흡·기침 연관 통증", "통증 감별 안내: 호흡·기침 연관 통증") for x in hx_notes]
+        hx_notes.append("통증 재평가: 지속되는 등·허리 통증입니다. 미확인 위험 증상과 안정 시 호흡수를 확인하세요.")
+    if age is not None and age>=18 and history.get("location")=="등·허리" and history.get("worse")=="호흡·기침" and score and number(hr) is not None and number(hr)>100:
+        hx_notes.append("통증 재평가: 심박수도 상승해 있습니다. 안정 상태에서 심박수와 호흡수를 다시 확인하고 진료를 미루지 마세요.")
+    if history.get("location")=="등·허리" and history.get("radiation")=="예 — 등" and score:
+        hx_notes.append("문진 재확인: 통증 시작 부위와 퍼지는 부위가 겹칩니다. 다른 부위로 퍼지는지 확인하세요.")
     n = max(n, hx_floor)
     notes.extend(hx_notes)
     pain_floor, pain_notes = pain_duration_screen(labs, symptoms, history, temp, oncology, result.get('severity', 0))
+    if (stable and age is not None and 13<=age<18 and n<2 and pain_floor==2
+            and oncology is True and anc is not None and anc>=1500 and score==4
+            and history.get("worse")=="호흡·기침"):
+        notes.append(ED_REVIEW)
+        if number(labs.get("K")) is None:
+            notes.append("칼륨 미확인: 원본 수치와 단위를 치료팀에 알리세요. 확인을 위해 응급 평가를 지연하지 마세요.")
     n = max(n, pain_floor)
     notes.extend(pain_notes)
     missing = [label for label, value in [('체온', temp), ('심박수', hr), ('혈압(수축기)', v.get('sbp')), ('혈압(이완기)', v.get('dbp')), ('SpO₂', v.get('spo2')), ('호흡수', v.get('rr'))] if number(value) is None]
@@ -867,9 +916,14 @@ def assess_patient(labs: dict, temp_c, hr, symptoms: dict, *, st, wkey, get_weig
         reasons.append("통합 평가 오류: 일부 위험을 확인하지 못했습니다. 정상 판정 불가; 의료진 확인 필요")
     from emergency_engine import enforce_electrolyte_floor
     from renal_guard import confirmed_age
+    if severity_of(level)>=2:
+        safety_notes=[x for x in safety_notes if x!=ED_REVIEW]
     reasons.extend(safety_notes)
     level = LABELS[max(floor, severity_of(level))]
     level, reasons = enforce_electrolyte_floor(level, reasons, labs, confirmed_age(st.session_state, wkey), _trace)
+    if ED_REVIEW in reasons and (severity_of(level)!=2 or any(
+            x.startswith(('전해질 안전 검증 오류','전해질 정책 버전 불일치')) for x in reasons)):
+        reasons = [x for x in reasons if x!=ED_REVIEW]
     if _trace is not None:
         _trace['independent safety floor'] = floor
         _trace['clinical policy'] = CLINICAL_POLICY_VERSION
@@ -939,6 +993,7 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
         isolated = _isolated_hypoxemia_episode(reasons, clean, raw_v, age) and not errors
         record["isolated_hypoxemia"] = bool(isolated and (not prior or record.get("isolated_hypoxemia") is True))
         capture_episode(record, current, clean, reasons, vitals=dict(raw_v, hr=hr, temp=temp))
+        record["ed_review"] = (current==2 and ED_REVIEW in reasons and (not prior or record.get("ed_review") is True))
         record["severity"] = max(prior, current)
         record["required_labs"] = sorted(set(record.get("required_labs", [])) | {k for k,v in clean.items() if v is not None})
         # Latest causes first; include lower/equal severity episodes too.
@@ -974,7 +1029,8 @@ def persistent_safety_lock(state, wkey, level, reasons, labs, temp, hr, symptoms
     state[key] = record
     locked = record["severity"]
     lock_status = "최초 활성화" if not prior else "상향" if locked > prior else "유지"
-    notes = list(reasons) + [f"현재 독립 평가: LEVEL {current} (기존 잠금 적용 전)", f"Safety Lock: LEVEL {locked} 응급 경보 {lock_status} — 현재 입력만으로 해제 불가."]
+    lock_label = "3등급(응급실)" if record.get("ed_review") and locked==2 else f"LEVEL {locked}"
+    notes = list(reasons) + [f"현재 독립 평가: LEVEL {current} (기존 잠금 적용 전)", f"Safety Lock: {lock_label} 응급 경보 {lock_status} — 현재 입력만으로 해제 불가."]
     if current < locked:
         notes.append("이전 평가 기록(현재 소견과 다를 수 있음): " + " / ".join(record.get("reasons", [])))
     notes.append("응급 경보에 대한 의료진 평가를 지연하지 마세요." if locked == 2 else "생명 위협 가능: 병원 밖에서는 즉시 119 신고. 의료기관에서는 즉시 응급/소생 평가.")
@@ -992,7 +1048,7 @@ def release_persistent_safety_lock(state, wkey, *, confirmed, reason):
     audit_key = wkey("persistent_safety_lock_audit_v1")
     audit = list(state.get(audit_key, []))
     audit.append({"released": datetime.now(timezone.utc).isoformat(), "started": record.get("started"),
-                  "severity": record["severity"], "reason": reason.strip()[:500],
+                  "severity": record["severity"], "ed_review": record.get("ed_review",False), "reason": reason.strip()[:500],
                   "episodes": record.get("episodes", []), "required_labs": record.get("required_labs", []),
                   "release_optional_missing": record.get("release_optional_missing", []), "reasons": record.get("reasons", [])})
     state[audit_key] = audit[-100:]

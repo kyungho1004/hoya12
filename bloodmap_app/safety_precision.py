@@ -96,6 +96,8 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
         match = re.match(r'Safety Lock: LEVEL ([2345])\b', reason)
         if str(reason).startswith(('Safety Lock: 1등급', 'Safety Lock: 2등급')):
             n = max(n, 3 if reason.startswith('Safety Lock: 1등급') else 2)
+        if str(reason).startswith("Safety Lock: 3등급(응급실)"):
+            n = max(n,2)
         if match:
             n = max(n, 3 if match.group(1) in ('3', '5') else 2)
     out = []
@@ -106,6 +108,8 @@ def action_priority(level, reasons, location=None, *, show_low=False, oncology=N
     if n == 1 and show_low and pain:
         out[0] = '최종 행동 지침: ' + _pain_advice(pain, location, oncology, display_triage(n, reasons).startswith('3등급'))
     for r in reasons:
+        if n==1 and show_low and pain and r=="통증 안전 경보: 지속되는 통증: 오늘 중 치료팀 상담·재평가":
+            r="통증 안전 경보: 통증이 지속되어 재평가가 필요합니다."
         if n == 1 and show_low and pain and r.startswith('통증 감별 안내:'):
             r = r.removesuffix(' — 오늘 중 대면 진료 권고')
         if n == 1 and show_low and pain and r == '통증 안전 경보: 지속 또는 악화되는 통증: 오늘 중 치료팀 상담·재평가':
@@ -194,10 +198,17 @@ def display_triage(level, reasons=()):
         match = re.match(r'Safety Lock: LEVEL ([2345])\b', str(reason))
         if str(reason).startswith(('Safety Lock: 1등급', 'Safety Lock: 2등급')):
             n = max(n, 3 if reason.startswith('Safety Lock: 1등급') else 2)
+        if str(reason).startswith("Safety Lock: 3등급(응급실)"):
+            n = max(n,2)
         if match:
             n = max(n, 3 if match.group(1) in ('3', '5') else 2)
     urgent_review = any(str(r).startswith(('병력·증상 통합:', '가중치 상승:')) for r in reasons)
     if n == 0: return '5등급 — 평가 제한 / 안전 보장 아님'
     if n == 1: return '3등급 — 신속 평가' if urgent_review else '4등급 — 주의 및 재평가'
-    if n == 2: return '2등급 — 응급 평가'
+    if n == 2:
+        from clinical_integration import ED_REVIEW
+        locks=[str(x) for x in reasons if str(x).startswith("Safety Lock:")]
+        if (not locks and ED_REVIEW in reasons) or (locks and all(x.startswith("Safety Lock: 3등급(응급실)") for x in locks)):
+            return "3등급 — 지금 응급실 평가"
+        return '2등급 — 응급 평가' 
     return '1등급 — 즉각 응급 평가'

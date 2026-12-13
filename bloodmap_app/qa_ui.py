@@ -176,6 +176,53 @@ class UIRegression(unittest.TestCase):
         self.assertNotIn(IMMUNE_CONFLICT,self.report())
         self.assertNotIn('면역저하·항암치료: 있음',self.report())
 
+    def t4_back(self):
+        self.adult()
+        self.text('vital_rr',23)
+        self.text('cur_temp',37.8)
+        self.select('patient_location_v1','자택·병원 외부')
+        self.select('sym_pain_score',4)
+        for key,value in dict(location='등·허리',duration='계속 지속',pattern='계속 아픔',trend='비슷함',
+                              start='서서히',onset='2~7일 전',worse='호흡·기침',radiation='예 — 등',relief='진통제').items():
+            self.select('pain_history_'+key,value)
+
+    def test_t4_adult(self):
+        self.t4_back()
+        self.run_app()
+        self.assertIn('판정: 4등급',self.report())
+        self.assertIn('오늘 중 가까운',self.report())
+        self.assertIn('문진 재확인',self.report())
+        self.text('cur_hr',101)
+        self.run_app()
+        self.assertIn('판정: 3등급',self.report())
+        self.select('hx_breath','있음')
+        self.run_app()
+        self.assertIn('판정: 1등급',self.report())
+
+    def test_t4_teen(self):
+        self.t4_back()
+        self.text('age_entry_v2_세',15)
+        self.select('hx_immune','있음')
+        self.select('ua_ref_sex_v1','남성')
+        for name,value in dict(K='1..2',Hb=11,ANC=1800,P=6.7,Cr=.12,Alb=5.6,Ca=8.7).items():
+            self.text(name,value)
+        self.run_app()
+        report=self.report()
+        for label in ['판정: ', '현재 독립 평가: ', '응급도:']:
+            self.assertIn(label+'3등급 — 지금 응급실 평가',report)
+        for msg in ('지금 바로 응급실','Safety Lock: 3등급','13.3 ~ 16.9','칼륨 미확인'):
+            self.assertIn(msg,report)
+        self.text('K',6.1)
+        self.run_app()
+        self.assertIn('판정: 2등급',self.report())
+        self.text('K',4.1)
+        self.run_app()
+        self.assertIn('판정: 2등급',self.report())
+        self.assertIn('현재 독립 평가: 3등급',self.report())
+        self.text('K',6.5)
+        self.run_app()
+        self.assertIn('판정: 1등급',self.report())
+
     def test_rc16_level3_history_review(self):
         self.adult()
         self.select('sym_pain_score', 4)
