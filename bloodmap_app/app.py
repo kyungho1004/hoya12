@@ -450,7 +450,7 @@ except Exception:
 
 # ---------- Page & Banner ----------
 st.set_page_config(page_title=f"Bloodmap {APP_VERSION}", layout="wide")
-st.title(f"Bloodmap {APP_VERSION} · RC16-T3.1")
+st.title(f"Bloodmap {APP_VERSION} · RC16-T4")
 st.markdown(
     """> In memory of Eunseo, a little star now shining in the sky.
 > This app is made with the hope that she is no longer in pain,
@@ -570,6 +570,8 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
                 or any(_PolicyPath(m.__file__).resolve().parent != _base for m in (_ci, _active_special))):
             raise RuntimeError("policy mismatch")
         _special_floor, _special_notes = _active_special.risk_screen(st.session_state, labs)
+        if _special_floor>=2:
+            reasons=[x for x in reasons if x!=_ci.ED_REVIEW]
         level = LABELS[max(severity_of(level), _special_floor)]
         reasons = list(dict.fromkeys(reasons + _special_notes))
         if _trace is not None:
@@ -578,6 +580,7 @@ def emergency_level(labs: dict, temp_c, hr, symptoms: dict, *, _trace=None):
             _trace["pre-lock level"] = severity_of(level)
     except Exception:
         level = LABELS[max(2, severity_of(level))]
+        reasons=[x for x in reasons if x!=getattr(_ci,"ED_REVIEW",None)]
         reasons.append("임상 모듈 버전/연동 확인 실패: 정상 판정 불가; 의료진 확인 및 관리자 배포 점검 필요")
 
     independent_level = severity_of(level)
@@ -667,7 +670,7 @@ def render_safety_lock_release(route, recheck=None):
     record = st.session_state.get(wkey("persistent_safety_lock_v1")) or {}
     if record.get("severity", 0) < 2:
         return
-    st.error(f"🔒 Safety Lock — {display_triage(record['severity'])} 유지 (현재 브라우저 세션)")
+    st.error(f"🔒 Safety Lock — {display_triage(record['severity'], ['Safety Lock: 3등급(응급실)'] if record.get('ed_review') else [])} 유지 (현재 브라우저 세션)")
     st.caption("의료진의 응급 원인 재평가 또는 입력 오류 확인 후에만 해제하세요. 앱 해제는 의료적 안전 확인이 아닙니다. 새 세션에서는 잠금이 유지되지 않습니다.")
     with st.expander("Safety Lock 재평가 및 해제", expanded=True):
         if route in ("home", "pain", "peds"):
@@ -1071,7 +1074,7 @@ _tab_params = _tab_inspect.signature(st.tabs).parameters
 _tab_kwargs = {}
 if "key" in _tab_params and "on_change" in _tab_params:
     _tab_kwargs.update(key="bloodmap_main_tabs", on_change="rerun")
-st.caption(f"RC16-T3.1 · 메뉴 {len(tab_labels)}개 · 세 번째 탭 {tab_labels[2]}")
+st.caption(f"RC16-T4 · 메뉴 {len(tab_labels)}개 · 세 번째 탭 {tab_labels[2]}")
 t_home, t_vitals, t_pain, t_peds, t_dx, t_chemo, t_labs, t_special, t_report, t_graph = st.tabs(tab_labels, **_tab_kwargs)
 
 # Single patient-scoped pain score shared by all assessments.
@@ -1828,6 +1831,9 @@ def lab_display_range(abbr, is_peds, age, sex=None):
     # Mayo Clinic Laboratories serum URIC (8440) and LD (8344), completed years.
     if age is None or not 1 <= age <= 120 or (age < 18) != bool(is_peds):
         return None
+    if abbr == "Hb" and 11<=age<18:
+        from clinical_integration import adolescent_hb
+        return adolescent_hb(age,sex)
     if abbr == "LDH":
         bands = [(4,160,370),(7,145,345),(10,143,290),(13,120,293),
                  (16,110,283),(18,105,233),(121,122,222)]
@@ -1854,11 +1860,12 @@ def lab_reference_caption(abbr, is_peds, age, sex=None):
         return "비교 보류 · 나이와 소아 기준 설정을 확인하세요."
     rng = lab_display_range(abbr, is_peds, age, sex)
     if rng is None:
+        if abbr == "Hb":return "비교 보류 · 혈색소 참고범위에 적용할 성별을 선택하세요."
         if abbr == "UA":
             return "비교 보류 · 요산 참고범위에 적용할 성별을 선택하세요."
         return "비교 보류 · 검사결과지의 참고범위를 확인하세요."
-    if abbr in ("UA", "LDH"):
-        basis = " · " + sex if abbr == "UA" else ""
+    if abbr in ("UA", "LDH") or (abbr=="Hb" and 11<=age<18):
+        basis = " · " + sex if abbr in ("UA","Hb") else ""
         return f"간이 참고범위: {rng[0]:g} ~ {rng[1]:g}{LAB_UNITS[abbr]} (Mayo · 만 {int(age)}세{basis})"
     lo, hi = rng
     # K=5.5 is the existing warning boundary, not a normal inclusive upper limit.
@@ -1980,9 +1987,10 @@ with t_labs:
     from data_integrity_guard import normalize_crp, validate_labs, calcium_normalize
     from renal_guard import confirmed_age
     reference_age = confirmed_age(st.session_state, wkey)
-    ref_sex = st.selectbox("요산(UA) 참고범위에 적용할 성별", ["미확인", "남성", "여성"], key=wkey("ua_ref_sex_v1"),
-                           help="검사결과지의 성별 기준을 선택하세요. 요산 비교에만 쓰이며 eGFR 설정은 바뀌지 않습니다.")
+    ref_sex = st.selectbox("요산(UA)·11~17세 혈색소(Hb) 참고범위에 적용할 성별", ["미확인", "남성", "여성"], key=wkey("ua_ref_sex_v1"),
+                           help="검사결과지의 성별 기준을 선택하세요. 요산과 11~17세 혈색소 비교에 쓰이며 eGFR 설정은 바뀌지 않습니다.")
     st.caption("만 1세 이상 혈청 기준 출처 · Mayo Clinic Laboratories [요산](https://www.mayocliniclabs.com/test-catalog/overview/8440) · [LDH](https://www.mayocliniclabs.com/test-catalog/overview/8344)")
+    st.caption("11~17세 혈색소 · [Mayo HGB](https://www.mayocliniclabs.com/test-catalog/overview/801417)")
     cols = st.columns(4)
     values = {}
     input_errors = []
@@ -3278,7 +3286,7 @@ def _released_lock_history(state, key):
         prefix = "이전 평가 기록(현재 소견과 다를 수 있음): "
         causes = _report_reasons([prefix + " / ".join(item.get("reasons", []))])[0][len(prefix):]
         if causes == "기존 경보 기록 보존 — 잠금 유지": causes = "원본 감사 기록 참조"
-        lines.append(f"해제된 경보 {display_triage(item.get('severity'))} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
+        lines.append(f"해제된 경보 {display_triage(item.get('severity'), ['Safety Lock: 3등급(응급실)'] if item.get('ed_review') else [])} | 발생(UTC): {item.get('started')} | 해제(UTC): {item.get('released')} | 원인: {causes} | 해제 근거: {' '.join(str(item.get('reason', '')).split())}")
     return lines
 
 
@@ -3863,7 +3871,7 @@ with t_report:
 
         lines = []
         lines.append("# Bloodmap Report (Full)")
-        lines.append("_보고서 빌드: RC16-T3.1 (참고용 분류 · 1등급이 가장 위급 · 임상 검증 전)_")
+        lines.append("_보고서 빌드: RC16-T4 (참고용 분류 · 1등급이 가장 위급 · 임상 검증 전)_")
         if _synthetic_profile: lines.append("**가상환자 테스트 — 실제 진료 사용 금지**")
         lines.append(f"_생성 시각(KST): {now_kst().strftime('%Y-%m-%d %H:%M:%S')}_")
         lines.append("")
