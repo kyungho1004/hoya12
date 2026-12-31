@@ -3604,7 +3604,7 @@ with t_report:
                           (_pain_alert if _urgent else _pain_final_slot, "pain"),
                           (_peds_alert if _urgent else _peds_final_slot, "peds")):
         with _slot:
-            st.markdown("### 최종 응급도 · 1등급이 가장 위급")
+            st.markdown("### 최종 응급도 · 1등급이면 급하게 119나 응급실내원을 내원바라빈다 병원이면 내원중이시면 병원내부에서 문의부탁드립니다")
             (st.error if severity_of(level) >= 2 else st.warning if severity_of(level) == 1 else st.info)(display_triage(level, reasons))
             for _reason in _shared_actions:
                 if _reason.startswith("최종 행동 지침:"):
